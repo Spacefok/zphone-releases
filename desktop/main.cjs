@@ -4,9 +4,9 @@ const {createStartup,shouldStartHidden}=require('./startup.cjs');
 const fs=require('node:fs/promises');
 const path=require('node:path');
 const os=require('node:os');
-let window,engine,logger,networkTimer,updateTimer,trayController,profileRefresh,serviceProbes,bundle=null,settings={location:'auto',protocol:'auto',theme:'system',mode:'isolated',startInTray:false,autoCheckUpdates:true,autoDownloadUpdates:false,split:{mode:'all',apps:[]}},quitting=false,showRequested=false;
+let window,engine,logger,networkTimer,updateTimer,trayController,profileRefresh,serviceProbes,bundle=null,settings={location:'auto',protocol:'auto',theme:'system',mode:'isolated',startInTray:false,snowfall:true,autoCheckUpdates:true,autoDownloadUpdates:false,split:{mode:'all',apps:[]}},quitting=false,showRequested=false;
 const root=path.resolve(__dirname,'..');
-const build='windows-20261112.1';
+const build='windows-20261202.1';
 app.setName('Zphone');
 app.setPath('userData',path.join(app.getPath('appData'),'ZphonePreview'));
 if(!app.requestSingleInstanceLock()){app.quit();}
@@ -146,7 +146,7 @@ app.whenReady().then(async()=>{
     }
     if(command==='settings'){
       if(!data||typeof data!=='object')throw Error('Некорректные настройки.');
-      for(const key of ['startWithWindows','startInTray','autoCheckUpdates','autoDownloadUpdates'])if(data[key]!==undefined&&typeof data[key]!=='boolean')throw Error('Некорректная настройка.');
+      for(const key of ['startWithWindows','startInTray','snowfall','autoCheckUpdates','autoDownloadUpdates'])if(data[key]!==undefined&&typeof data[key]!=='boolean')throw Error('Некорректная настройка.');
       if(busy()&&['location','protocol','mode','split'].some(key=>data[key]!==undefined))throw Error('Сначала отключите соединение.');
       settings=await settingsStore.update(current=>{
       if(busy()&&['location','protocol','mode','split'].some(key=>data[key]!==undefined))throw Error('Сначала отключите соединение.');
@@ -157,7 +157,7 @@ app.whenReady().then(async()=>{
       if(data.theme!==undefined&&['system','light','dark'].includes(data.theme))next.theme=data.theme;
       if(data.mode!==undefined&&['isolated','vpn'].includes(data.mode))next.mode=data.mode;
       if(data.startInTray!==undefined)next.startInTray=data.startInTray;
-      for(const key of ['autoCheckUpdates','autoDownloadUpdates'])if(data[key]!==undefined)next[key]=data[key];
+      for(const key of ['snowfall','autoCheckUpdates','autoDownloadUpdates'])if(data[key]!==undefined)next[key]=data[key];
       if(data.startWithWindows!==undefined)next.startupPath=process.execPath;
       return next;
       },()=>{if(data.startWithWindows!==undefined){startup.set(data.startWithWindows);logger.write('startup.changed',{enabled:data.startWithWindows});}});

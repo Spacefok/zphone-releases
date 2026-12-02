@@ -113,7 +113,7 @@ public class MainActivity extends Activity {
     JSONObject settings() throws Exception {
         SettingsStore.initialize(this);
         var prefs=getSharedPreferences("settings",MODE_PRIVATE);
-        return new JSONObject().put("location",prefs.getString("location","auto")).put("protocol",prefs.getString("protocol","auto")).put("theme",prefs.getString("theme","system")).put("mode","vpn").put("split",SplitTunnel.read(this)).put("autoCheckUpdates",prefs.getBoolean("autoCheckUpdates",true)).put("autoDownloadUpdates",prefs.getBoolean("autoDownloadUpdates",false)).put("updateWifiOnly",prefs.getBoolean("updateWifiOnly",true));
+        return new JSONObject().put("location",prefs.getString("location","auto")).put("protocol",prefs.getString("protocol","auto")).put("theme",prefs.getString("theme","system")).put("mode","vpn").put("snowfall",prefs.getBoolean("snowfall",true)).put("split",SplitTunnel.read(this)).put("autoCheckUpdates",prefs.getBoolean("autoCheckUpdates",true)).put("autoDownloadUpdates",prefs.getBoolean("autoDownloadUpdates",false)).put("updateWifiOnly",prefs.getBoolean("updateWifiOnly",true));
     }
     JSONObject snapshot() throws Exception {
         NotificationManager manager=(NotificationManager)getSystemService(NOTIFICATION_SERVICE);var channel=manager.getNotificationChannel("vpn");

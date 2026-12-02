@@ -1,0 +1,23 @@
+#snow {
+  position: fixed;
+  inset: 0;
+  z-index: 1;
+  pointer-events: none;
+  overflow: hidden;
+  contain: strict;
+  color: #628596;
+}
+:root[data-theme="dark"] #snow { color: #e2eff4; }
+#snow i {
+  position: absolute;
+  top: -8px;
+  width: var(--flake-size);
+  height: var(--flake-size);
+  border-radius: 50%;
+  background: currentColor;
+  opacity: .44;
+  animation: snowfall linear infinite;
+}
+@keyframes snowfall { to { transform: translate(var(--drift), calc(100vh + 16px)); } }
+@media (max-width: 600px) { #snow i:nth-child(even) { display: none; } }
+@media (prefers-reduced-motion: reduce) { #snow { display: none; } }

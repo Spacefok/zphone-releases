@@ -1,13 +1,15 @@
 import {createIcons,Power,Shield,SlidersHorizontal,CircleHelp,ChevronRight,ChevronDown,Sparkles,Route,Hand,Activity,UserRound,Check,X,Sun,Moon,Monitor,Download,Upload,RefreshCw,FileText,ExternalLink,LockKeyhole,Wifi,Signal,ShieldCheck,TriangleAlert,ArrowRight,RotateCw,MessageCircle,LoaderCircle,KeyRound,FolderOpen,Flag} from 'lucide';
 import {request,subscribe,platform} from './bridge.js';
-import {PROTOCOLS,VERSION} from '../shared/profiles.mjs';
+import {PROTOCOLS,VERSION,displayVersion} from '../shared/profiles.mjs';
 import {availableLocations,profileCountry,locationName,countryFlag} from '../shared/countries.mjs';
+import {createSnow} from './snow.js';
 import {createMotion} from './motion.js';
 import {createIssueFlow,REPORT_CONSENT,REPORT_ACCEPTED} from './issue-report.js';
 import {createDiagnosticFlow} from './diagnostic-state.js';
 import './style.css';
 const icons={Power,Shield,SlidersHorizontal,CircleHelp,ChevronRight,ChevronDown,Sparkles,Route,Hand,Activity,UserRound,Check,X,Sun,Moon,Monitor,Download,Upload,RefreshCw,FileText,ExternalLink,LockKeyhole,Wifi,Signal,ShieldCheck,TriangleAlert,ArrowRight,RotateCw,MessageCircle,LoaderCircle,KeyRound,FolderOpen,Flag};
 const root=document.getElementById('app');
+const snow=createSnow(document.getElementById('snow'));
 const motion=createMotion(root),regions=new WeakMap();
 const themeMedia=window.matchMedia('(prefers-color-scheme: dark)');
 const mobileMedia=window.matchMedia('(max-width: 480px)');
@@ -56,7 +58,7 @@ function home(){
 const toggle=(key,label,value)=>`<label class="switch-row"><span>${label}</span><input type="checkbox" role="switch" data-setting="${key}" ${value?'checked':''}><span class="switch-track" aria-hidden="true"><span class="switch-thumb"></span></span></label>`;
 const currentUpdate=()=>state.updates?.state?state.updates:update;
 function updateAction(current){
-  if(current?.state==='available')return button('downloadUpdate','Скачать обновление '+escape(current.version),'download','primary full',updateBusy?'disabled':'');
+  if(current?.state==='available')return button('downloadUpdate','Скачать обновление '+escape(displayVersion(current.version)),'download','primary full',updateBusy?'disabled':'');
   if(current?.state==='ready')return button('installUpdate',active()?'Отключите VPN для установки':'Установить обновление','refresh-cw','primary full',active()||updateBusy?'disabled':'');
   if(current?.state==='downloading')return `<p class="update-status" role="status">Загрузка · ${Number(current.percent)||0}%</p><progress class="update-progress" max="100" value="${Number(current.percent)||0}" aria-label="Загрузка обновления"></progress>`;
   if(current?.state==='installing')return '<p class="update-status" role="status">Ожидаем завершения установки</p>';
@@ -65,10 +67,10 @@ function updateAction(current){
 }
 function updateBanner(){const current=currentUpdate();
   if(!['important','critical'].includes(current?.priority)||!['available','downloading','ready','installing','error'].includes(current?.state))return '';
-  return `<section class="update-banner ${current.priority==='critical'?'critical':''}" aria-label="${current.priority==='critical'?'Экстренное':'Важное'} обновление"><div class="update-banner-title">${icon('triangle-alert')}<h2>${current.priority==='critical'?'Экстренное':'Важное'} обновление · ${escape(current.version)}</h2></div>${current.notes?`<p class="update-notes">${escape(current.notes)}</p>`:''}${button('showUpdates','Перейти к обновлению','arrow-right','primary full')}</section>`;
+  return `<section class="update-banner ${current.priority==='critical'?'critical':''}" aria-label="${current.priority==='critical'?'Экстренное':'Важное'} обновление"><div class="update-banner-title">${icon('triangle-alert')}<h2>${current.priority==='critical'?'Экстренное':'Важное'} обновление · ${escape(displayVersion(current.version))}</h2></div>${current.notes?`<p class="update-notes">${escape(current.notes)}</p>`:''}${button('showUpdates','Перейти к обновлению','arrow-right','primary full')}</section>`;
 }
-function updates(){const current=currentUpdate();let text='Версия '+state.version;
-  if(current?.state==='checking'||updateBusy)text='Проверяем…';else if(current?.state==='unconfigured'||current?.state==='error')text=current.message||'Источник обновлений ещё не настроен';else if(current?.state==='current')text='Установлена актуальная версия';else if(current?.state==='available')text='Доступна версия '+current.version;else if(current?.state==='downloading')text='Загрузка · '+(current.percent||0)+'%';else if(current?.state==='ready')text='Версия '+current.version+' готова к установке';
+function updates(){const current=currentUpdate();let text='Версия '+displayVersion(state.version);
+  if(current?.state==='checking'||updateBusy)text='Проверяем…';else if(current?.state==='unconfigured'||current?.state==='error')text=current.message||'Источник обновлений ещё не настроен';else if(current?.state==='current')text='Установлена актуальная версия';else if(current?.state==='available')text='Доступна версия '+displayVersion(current.version);else if(current?.state==='downloading')text='Загрузка · '+(current.percent||0)+'%';else if(current?.state==='ready')text='Версия '+displayVersion(current.version)+' готова к установке';
   if(current?.state==='installing')text='Ожидаем завершения установки';
   const working=updateBusy||['checking','downloading','installing'].includes(current?.state);
   return `<section class="updates"><div class="section-caption">Обновления</div><p class="update-status" role="status">${escape(text)}</p>${updateAction(current)}${current?.notes?`<p class="update-notes">${escape(current.notes)}</p>`:''}${current?.state==='error'?'':button('updates','Проверить обновления','refresh-cw','secondary full',working?'disabled':'')}${toggle('autoCheckUpdates','Проверять автоматически',state.settings.autoCheckUpdates!==false)}${toggle('autoDownloadUpdates','Скачивать автоматически',state.settings.autoDownloadUpdates===true)}${platform==='android'?toggle('updateWifiOnly','Загрузка только по Wi-Fi',state.settings.updateWifiOnly!==false):''}</section>`;}
@@ -85,10 +87,11 @@ function accountView(){return `<div class="view account-view"><h2>Аккаунт
 function logging(){return platform!=='preview'?`<section><div class="section-caption">Диагностика</div><div class="setting-state"><span>Локальный журнал</span><span class="${state.diagnostics?.available?'good':'danger'}">${icon(state.diagnostics?.available?'check':'triangle-alert')}${state.diagnostics?.available?'Включён':'Ошибка записи'}</span></div>${button('markIssue','Отметить сбой','flag','choice',issue.busy?'disabled':'')}${platform==='windows'?button('openLogs','Открыть папку журналов','folder-open','choice'):''}</section>`:'';}
 function startupSettings(){return `<section class="startup-settings"><div class="section-caption">Запуск приложения</div>${[['startWithWindows','Запускать с Windows',Boolean(state.startup?.enabled),!state.startup?.available],['startInTray','Запускать в трее',state.settings.startInTray===true,false]].map(([key,label,checked,disabled])=>`<label class="switch-row"><span>${label}</span><input type="checkbox" role="switch" data-setting="${key}" ${checked?'checked':''} ${disabled?'disabled':''}><span class="switch-track" aria-hidden="true"><span class="switch-thumb"></span></span></label>`).join('')}${state.startup?.otherVersion?'<p class="update-status">Автозапуск другой сборки</p>':''}</section>`;}
 function settings(){return `<div class="view"><h2>Настройки</h2><div class="section-caption">Внешний вид</div><div class="segment" role="group" aria-label="Тема">${[['system','monitor','Авто'],['light','sun','Светлая'],['dark','moon','Тёмная']].map(([value,glyph,label])=>button('theme',label,glyph,'',`data-value="${value}" aria-pressed="${state.settings.theme===value}"`)).join('')}</div>
+  ${toggle('snowfall','Падающий снег',state.settings.snowfall!==false)}
   ${platform==='windows'?startupSettings():''}
   ${platform==='windows'?`<div class="section-caption">Режим подключения</div><div class="mode-options">${[['isolated','Локальный прокси','Без смены системных маршрутов'],['vpn','VPN','Весь трафик компьютера']].map(([value,label,sub])=>`<label class="mode-option"><input type="radio" name="mode" data-setting="mode" value="${value}" ${state.settings.mode===value?'checked':''} ${active()?'disabled':''}><span>${label}<small>${sub}</small></span></label>`).join('')}</div>`:''}
   <div class="section-caption">Маршрутизация</div>${button('split','Раздельное туннелирование','route','choice',active()?'disabled':'')}<p class="update-status">${splitNames[state.settings.split?.mode||'all']}${platform==='windows'&&state.settings.mode!=='vpn'?' · Действует в VPN-режиме':''}</p>
-  <div class="setting-state"><span>Защищённый DNS</span><span class="good">${icon('lock-keyhole')}DoH</span></div>${platform==='android'?`<button type="button" class="choice" data-action="notificationSettings"><span class="choice-copy"><strong>Уведомления VPN</strong><small>${state.notificationsEnabled?'Разрешены':'Выключены'}</small></span>${icon('external-link')}</button>`:''}${updates()}${platform==='android'?`<div class="setting-state app-version"><span>Версия приложения</span><span>${escape(state.version||'-')}</span></div>`:''}</div>`;}
+  <div class="setting-state"><span>Защищённый DNS</span><span class="good">${icon('lock-keyhole')}DoH</span></div>${platform==='android'?`<button type="button" class="choice" data-action="notificationSettings"><span class="choice-copy"><strong>Уведомления VPN</strong><small>${state.notificationsEnabled?'Разрешены':'Выключены'}</small></span>${icon('external-link')}</button>`:''}${updates()}${platform==='android'?`<div class="setting-state app-version"><span>Версия приложения</span><span>${escape(displayVersion(state.version)||'-')}</span></div>`:''}</div>`;}
 function details(){const c=state.connection;return `<dl class="session">${[['Локация',c.route?locationLabel(c.route.location,c.route.country?c.route:undefined):locationLabel(state.settings.location)],['Протокол',c.route?.protocol||names[state.settings.protocol]],['Выбор протокола',state.settings.protocol==='auto'?'Автоматический':'Ручной'],['Режим',platform==='android'?'VPN':state.settings.mode==='vpn'?'VPN':'Локальный прокси'],['Задержка',c.status==='connected'&&Number.isFinite(c.latency)?c.latency+' мс':'Не измерена'],['Локальный порт',c.port?String(c.port):'Не запущен'],['Доступы',state.profiles.length]].map(([key,value])=>`<div><dt>${key}</dt><dd>${escape(value)}</dd></div>`).join('')}</dl>`;}
 function help(){const diagnostic=diagnosticFlow.result;return `<div class="view help-view"><h2>Помощь</h2><h3>Проверка подключения</h3><div class="help-actions">${button('diagnose','Проверить соединение','activity','primary full',diagnostic?.running?'disabled':'')}</div>${diagnostic?`<p class="diagnostic ${diagnostic.ok?'good':'danger'}" role="status">${diagnostic.running?'Проверяем…':diagnostic.ok?'Ответ получен · '+diagnostic.latency+' мс':escape(diagnostic.message)}</p>`:''}${logging()}<div class="section-caption">Обратная связь</div><button type="button" class="choice" data-action="openSupport"><span class="choice-icon">${icon('message-circle')}</span><span class="choice-copy"><strong>Написать в поддержку</strong><small>Telegram</small></span>${icon('external-link')}</button></div>`;}
 function appRows(){
@@ -126,6 +129,7 @@ function modal(){if(!overlay)return '';let title,content;
   return `<div class="overlay"><section class="sheet" role="dialog" aria-modal="true" aria-label="${title}"><div class="sheet-head"><h2>${title}</h2><button type="button" class="icon-button" data-action="closeModal" aria-label="Закрыть">${icon('x')}</button></div>${content}</section></div>`;
 }
 function render(){
+  snow(!firstSnapshot && state.settings.snowfall!==false);
   const nextMotion={view,overlay,message,status:state.connection.status,theme:state.settings.theme==='system'?(themeMedia.matches?'dark':'light'):state.settings.theme,startWithWindows:Boolean(state.startup?.enabled),startInTray:state.settings.startInTray===true};
   const captured=motion.before(nextMotion);
   const focused=document.activeElement;
@@ -141,7 +145,7 @@ function render(){
   region('side-nav',navigation(true));region('bottom-nav',navigation());
   region('side-foot',`<span>${state.profiles.length?'Доступы: '+state.profiles.length:'Нет доступа'}</span>`);
   region('content',view==='home'?home():view==='account'?accountView():view==='settings'?settings():view==='split'?splitView():help());
-  region('footer',`<span>Zphone</span><span title="${escape(state.build||'')}">${state.version}</span>`);
+  region('footer',`<span>Zphone</span><span title="${escape(state.build||'')}">${escape(displayVersion(state.version))}</span>`);
   region('modal',modal());
   region('notice',message?`<div class="notice" role="alert"><span>${escape(message)}</span><button class="icon-button" type="button" data-action="dismiss" aria-label="Закрыть сообщение">${icon('x')}</button></div>`:'');
   createIcons({icons,root,attrs:{'stroke-width':1.7,width:20,height:20}});
@@ -198,7 +202,7 @@ root.addEventListener('click',async event=>{
 });
 root.addEventListener('change',async event=>{
   const target=event.target;
-  if(['autoCheckUpdates','autoDownloadUpdates','updateWifiOnly'].includes(target.dataset.setting)){target.disabled=true;await call('settings',{[target.dataset.setting]:target.checked});return;}
+  if(['snowfall','autoCheckUpdates','autoDownloadUpdates','updateWifiOnly'].includes(target.dataset.setting)){target.disabled=true;await call('settings',{[target.dataset.setting]:target.checked});return;}
   if(['startWithWindows','startInTray'].includes(target.dataset.setting)){
     const key=target.dataset.setting,value=target.checked;startupBusy=true;render();
     try{await call('settings',{[key]:value});}finally{startupBusy=false;render();}return;
