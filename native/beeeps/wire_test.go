@@ -197,6 +197,136 @@ func TestRepair(t *testing.T) {
 	}
 }
 
+func TestConnectionBurst(t *testing.T) {
+	p := identity(t)
+	p.Role = "server"
+	srv, err := p.secure()
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Match the deployed per-session limit, independent of future defaults.
+	opts := options()
+	opts.MaxIncomingStreams = 64
+	listener, err := quic.ListenAddr("127.0.0.1:0", srv, opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	var sessions atomic.Int32
+	go acceptLimit(listener, func(_ context.Context, _ byte, _ M.Socksaddr) (net.Conn, error) {
+		a, b := net.Pipe()
+		go func() {
+			defer b.Close()
+			io.Copy(b, b)
+		}()
+		return a, nil
+	}, 8, 1536, func(*quic.Conn) { sessions.Add(1) })
+	p.Role = "client"
+	cfg, err := p.secure()
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := &client{addr: listener.Addr().String(), cfg: cfg}
+	defer c.close()
+	l, err := c.listen("127.0.0.1:0", p.Password)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	p.Listen = l.Addr().String()
+	dst := M.ParseSocksaddr("example.invalid:443")
+	// No sockets should be created just because Android reports a network.
+	c.changeNetwork(42)
+	for _, peer := range c.overflow {
+		if peer.network != 42 || peer.active != nil {
+			t.Fatal("idle peer did not follow network selection")
+		}
+	}
+	c.changeNetwork(0)
+	var held []net.Conn
+	for i := 1; i <= 192; i++ {
+		conn, _, err := local(p, tcp, dst)
+		if err != nil {
+			t.Fatalf("connection %d: %v", i, err)
+		}
+		defer conn.Close()
+		held = append(held, conn)
+	}
+	if sessions.Load() != 3 {
+		t.Fatalf("unnecessary sessions: %d", sessions.Load())
+	}
+	// Three concurrent health checks must succeed even with all three sessions full.
+	check := func(conn net.Conn) {
+		conn.SetDeadline(time.Now().Add(4 * time.Second))
+		var reply [1]byte
+		if _, err := conn.Write([]byte{7}); err != nil {
+			t.Error(err)
+			return
+		}
+		if _, err := io.ReadFull(conn, reply[:]); err != nil || reply[0] != 7 {
+			t.Error("echo failed", err)
+		}
+	}
+	var wg sync.WaitGroup
+	for range 3 {
+		wg.Go(func() {
+			conn, _, err := local(p, tcp, dst)
+			if err != nil {
+				t.Error(err)
+				return
+			}
+			defer conn.Close()
+			check(conn)
+		})
+	}
+	wg.Wait()
+	for _, i := range []int{0, 63, 64, 127, 128, 191} {
+		check(held[i])
+	}
+	if sessions.Load() != 4 {
+		t.Fatalf("unexpected sessions: %d", sessions.Load())
+	}
+	u, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer u.Close()
+	ctrl, bind, err := local(p, udp, M.SocksaddrFromNet(u.LocalAddr()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ctrl.Close()
+	u.SetDeadline(time.Now().Add(4 * time.Second))
+	packet, err := udpPacket(dst, []byte("voice"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for round := range 2 {
+		if round == 1 {
+			// Move each session to a fresh loopback socket with TCP and UDP live.
+			c.changeNetwork(0)
+			for _, peer := range append([]*client{c}, c.overflow...) {
+				if peer.connects != 1 || peer.active == nil || peer.active.quality.migrations.Load() != 1 {
+					t.Fatal("session did not migrate in place")
+				}
+			}
+			for _, i := range []int{0, 64, 128} {
+				check(held[i])
+			}
+		}
+		u.SetDeadline(time.Now().Add(4 * time.Second))
+		packet[len(packet)-1] = byte(round)
+		if _, err = u.WriteToUDP(packet, bind.UDPAddr()); err != nil {
+			t.Fatal(err)
+		}
+		buf := make([]byte, 1024)
+		n, _, err := u.ReadFromUDP(buf)
+		if err != nil || !bytes.Equal(buf[:n], packet) {
+			t.Fatal("UDP echo failed", err)
+		}
+	}
+}
+
 func TestSession(t *testing.T) {
 	p := identity(t)
 	p.Role = "server"

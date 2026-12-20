@@ -1,4 +1,4 @@
-# Zphone 1.0.0
+# Zphone 1.0.1
 
 Early-access VPN client for Windows x64 and Android arm64. Downloading the app
 does not grant VPN access. Sign in through the main bot
@@ -91,8 +91,8 @@ npm run package:installer
 
 For an upgrade release, first verify the existing external Android keystore
 and password file are present. Do not use the script's first-time key-generation
-path for an upgrade. Package `org.zphone.preview` uses versionCode 28 for 1.0.0
-(build android-20261220.1; Windows build windows-20261220.3).
+path for an upgrade. Package `org.zphone.preview` uses versionCode 29 for 1.0.1
+(build android-20261220.2; Windows build windows-20261220.5).
 A different certificate cannot replace an existing installation. Do not uninstall
 a working client to bypass this check.
 

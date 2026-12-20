@@ -39,15 +39,46 @@ type client struct {
 	network      uint64
 	relayNetwork uint64 // accessed under pathMu
 	traceQA      bool
+	overflow     []*client // Fixed before accepting connections; each peer dials lazily.
 }
 
 func (c *client) close() {
+	for _, peer := range c.overflow {
+		peer.closeSession()
+	}
+	c.closeSession()
+}
+
+func (c *client) closeSession() {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.active != nil {
 		c.active.CloseWithError(0, "")
 		c.active = nil
 	}
+}
+
+// Keep network notifications ordered, but validate paths in parallel so one
+// slow session can't hold up the handoff for the others, including UDP.
+func (c *client) forEachPeer(apply func(*client)) {
+	var wg sync.WaitGroup
+	for _, peer := range c.overflow {
+		wg.Go(func() { apply(peer) })
+	}
+	apply(c)
+	wg.Wait()
+}
+
+func (c *client) changeNetwork(network uint64) {
+	c.forEachPeer(func(peer *client) {
+		if err := peer.migrate(network); err != nil {
+			// Another network may still be validating. Retry before re-dialing.
+			time.Sleep(500 * time.Millisecond)
+			if peer.migrate(network) != nil && peer.migrate(0) != nil {
+				peer.closeSession()
+			}
+		}
+	})
 }
 
 func openSocket(network uint64) (net.PacketConn, error) {
@@ -183,14 +214,33 @@ func (c *client) get(ctx context.Context) (*session, error) {
 	}
 	return c.active, nil
 }
+
+// Deployed peers allow 64 concurrent streams per session. Only try another
+// session before any data is sent, and only on an explicit stream limit.
+func (c *client) openStream(ctx context.Context) (*session, *quic.Stream, error) {
+	peer := c
+	for i := 0; ; i++ {
+		s, err := peer.get(ctx)
+		if err != nil {
+			return nil, nil, err
+		}
+		if i == len(c.overflow) {
+			st, err := s.OpenStreamSync(ctx)
+			return s, st, err
+		}
+		st, err := s.OpenStream()
+		var full *quic.StreamLimitReachedError
+		if !errors.As(err, &full) {
+			return s, st, err
+		}
+		peer = c.overflow[i]
+	}
+}
+
 func (c *client) open(op byte, dst M.Socksaddr) (*quic.Stream, *flow, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), setup)
 	defer cancel()
-	s, err := c.get(ctx)
-	if err != nil {
-		return nil, nil, err
-	}
-	st, err := s.OpenStreamSync(ctx)
+	s, st, err := c.openStream(ctx)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -368,7 +418,13 @@ func (c *client) listen(address, secret string) (net.Listener, error) {
 	if err != nil {
 		return nil, err
 	}
-	slots := make(chan struct{}, 64)
+	const maxSessions = 4
+	if len(c.overflow) == 0 {
+		for range maxSessions - 1 {
+			c.overflow = append(c.overflow, &client{addr: c.addr, cfg: c.cfg, traceQA: c.traceQA})
+		}
+	}
+	slots := make(chan struct{}, 64*(1+len(c.overflow)))
 	go func() {
 		for {
 			conn, err := l.Accept()
@@ -396,6 +452,9 @@ func proxy(p profile, cfg *tls.Config) error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	go c.watch(ctx)
+	for _, peer := range c.overflow {
+		go peer.watch(ctx)
+	}
 	// The QA parent owns stdin. Losing the parent must not leave a local listener.
 	if os.Args[1] == "-" {
 		go func() {
@@ -404,7 +463,7 @@ func proxy(p profile, cfg *tls.Config) error {
 			for input.Scan() {
 				if value, ok := strings.CutPrefix(input.Text(), "standby "); ok {
 					if network, err := strconv.ParseUint(value, 10, 64); err == nil {
-						c.prepareRelay(network)
+						c.forEachPeer(func(peer *client) { peer.prepareRelay(network) })
 					}
 					continue
 				}
@@ -413,13 +472,7 @@ func proxy(p profile, cfg *tls.Config) error {
 					if err != nil {
 						continue
 					}
-					if err := c.migrate(network); err != nil {
-						// Another network may still be validating. Retry before re-dialing.
-						time.Sleep(500 * time.Millisecond)
-						if c.migrate(network) != nil && c.migrate(0) != nil {
-							c.close()
-						}
-					}
+					c.changeNetwork(network)
 				}
 			}
 		}()

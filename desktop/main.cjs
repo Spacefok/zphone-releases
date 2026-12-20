@@ -7,7 +7,7 @@ const path=require('node:path');
 const os=require('node:os');
 let window,engine,logger,networkTimer,updateTimer,trayController,profileRefresh,serviceProbes,bundle=null,settings={location:'auto',protocol:'auto',theme:'system',mode:'isolated',startInTray:false,snowfall:true,autoCheckUpdates:true,autoDownloadUpdates:false,split:{mode:'all',apps:[]}},quitting=false,showRequested=false;
 const root=path.resolve(__dirname,'..');
-const build='windows-20261220.3';
+const build='windows-20261220.5';
 // QA uses its own profile vault and login item.
 const finQA=app.isPackaged&&require('../package.json').zphoneFinQA===true;
 const serviceEnabled=app.isPackaged&&(finQA?require('../package.json').zphoneServiceQA:require('../package.json').zphoneService)===true;

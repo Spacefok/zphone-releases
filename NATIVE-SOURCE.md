@@ -1,7 +1,7 @@
 # Zphone Native Runtime Source
 
 This archive contains the corresponding modified mihomo source used by both
-Windows x64 and Android arm64 release 1.0.0. No access profiles or
+Windows x64 and Android arm64 release 1.0.1. No access profiles or
 private application settings are included.
 
 Upstream: https://github.com/MetaCubeX/mihomo

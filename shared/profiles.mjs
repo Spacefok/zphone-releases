@@ -1,6 +1,6 @@
 import {validateSplit,splitRules,normalizeNetwork} from './split-tunnel.mjs';
 import {availableLocations,profileCountry,isLocationSelection} from './countries.mjs';
-export const VERSION='1.0.0';
+export const VERSION='1.0.1';
 export const displayVersion=value=>value==='0.6.15'?'0.6.X':value;
 export const PROTOCOLS=['TrustTunnel','Mieru','NaiveProxy','AmneziaWG','Hysteria2','BEEEPS'];
 const host=/^(?=.{1,253}$)[a-zA-Z0-9](?:[a-zA-Z0-9.-]*[a-zA-Z0-9])?$/;
