@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {createStartup,shouldStartHidden,elevatedStartup,STARTUP_ARGS,STARTUP_NAME} from '../desktop/startup.cjs';
+import {createStartup,shouldStartHidden,STARTUP_ARGS,STARTUP_NAME} from '../desktop/startup.cjs';
+import path from 'node:path';
 function fixture(options={}){
   let entries=[],writes=[];
   const executable='C:\\Zphone Test\\Zphone-Test.exe';
@@ -33,14 +34,33 @@ test('start hidden is independent of login registration and needs a usable tray'
   assert.equal(shouldStartHidden({startInTray:false,startWithWindows:true},true),false);
   assert.equal(shouldStartHidden({startInTray:true},false),false);assert.equal(shouldStartHidden({startInTray:'true'},true),false);
 });
-test('elevated startup explicitly requests UAC, escapes paths and remains opt-in',()=>{
-  const path="C:\\User's files\\Zphone-Preview.exe",launch=elevatedStartup(path);
-  assert.match(launch.path,/WindowsPowerShell/);
-  const script=Buffer.from(launch.args.at(-1),'base64').toString('utf16le');
-  assert.equal(script,"Start-Process -FilePath 'C:\\User''s files\\Zphone-Preview.exe' -Verb RunAs -WindowStyle Hidden");
-  const f=fixture({elevation:true});assert.equal(f.writes.length,0);assert.equal(f.controller.set(true).enabled,true);assert.deepEqual(f.writes[0].args,elevatedStartup(f.executable).args);assert.equal(f.controller.set(false).enabled,false);
+function legacy(executable,enabled=true){
+  const script="Start-Process -FilePath '"+executable.replaceAll("'","''")+"' -Verb RunAs -WindowStyle Hidden";
+  return {name:STARTUP_NAME,scope:'user',enabled,
+    path:path.win32.join(process.env.SystemRoot||'C:\\Windows','System32','WindowsPowerShell','v1.0','powershell.exe'),
+    args:['Hidden',Buffer.from(script,'utf16le').toString('base64')]};
+}
+test('legacy login is recognized with positional or complete args and replaced by a direct launch',()=>{
+  for(const full of [true,false]){
+    const f=fixture({executable:"C:\\User's files\\Zphone-Preview.exe"});
+    const item=legacy("C:\\User's files\\Zphone-Preview.exe");
+    if(full)item.args=['-NoProfile','-NonInteractive','-WindowStyle','Hidden','-EncodedCommand',item.args[1]];
+    f.setEntries([item]);assert.equal(f.controller.read().legacy,true);assert.equal(f.writes.length,0);
+    assert.equal(f.controller.set(true).legacy,false);
+    assert.equal(f.writes[0].path,f.controller.executable);
+    assert.deepEqual(f.writes[0].args,[]);
+  }
 });
-test('legacy opt-in startup can migrate without changing unrelated entries',()=>{
-  const f=fixture({elevation:true});f.setEntries([{name:STARTUP_NAME,path:f.executable,args:STARTUP_ARGS,scope:'user',enabled:true}]);
-  assert.equal(f.controller.read().legacy,true);assert.equal(f.writes.length,0);f.controller.set(true);assert.equal(f.controller.read().legacy,false);
+test('migration only applies to an exact, enabled user entry and checks replacement',()=>{
+  const f=fixture(),old=legacy(f.executable);
+  for(const item of [{...old,enabled:false},{...old,name:'OtherApp'},{...old,scope:'machine'},legacy('C:\\Unrelated.exe')]){
+    f.setEntries([item]);assert.equal(f.controller.read().legacy,false);
+  }
+  f.setEntries([old]);f.app.setLoginItemSettings=()=>{};
+  assert.throws(()=>f.controller.set(true),/не подтвердила/);
+});
+test('a current direct login wins over a stale stored path',()=>{
+  const f=fixture({storedPath:'C:\\Old\\App.exe'});
+  f.setEntries([{name:STARTUP_NAME,scope:'user',enabled:true,path:f.executable,args:[]}]);
+  assert.equal(f.controller.read().enabled,true);assert.equal(f.controller.read().otherVersion,false);
 });

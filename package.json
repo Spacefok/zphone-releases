@@ -1,6 +1,6 @@
 {
   "name": "zphone-preview",
-  "version": "0.6.15",
+  "version": "1.0.0",
   "private": true,
   "description": "Zphone VPN client for Android and Windows",
   "author": "Zphone contributors",
@@ -10,6 +10,7 @@
   "scripts": {
     "dev": "vite --host 127.0.0.1",
     "build": "vite build",
+    "build:beeeps": "powershell -NoProfile -File scripts/build-beeeps.ps1",
     "build:icons": "node scripts/build-icons.mjs",
     "start": "electron .",
     "test": "node --test test/*.test.mjs",
@@ -20,6 +21,7 @@
   "dependencies": {
     "adm-zip": "0.6.1",
     "electron-updater": "6.8.9",
+    "ipaddr.js": "2.4.0",
     "lucide": "1.55.0"
   },
   "devDependencies": {

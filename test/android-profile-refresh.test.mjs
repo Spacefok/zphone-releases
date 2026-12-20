@@ -31,7 +31,7 @@ test('Android refresh policy runs offline with injectable session, VPN, storage 
 test('Native wiring keeps snapshots and identity outside network monitors',()=>{
   const account=fs.readFileSync(source+'Account.java','utf8');
   assert(!/synchronized\s+(?:JSONObject\s+(?:profiles|snapshot)|Session\s+session)/.test(account));
-  assert.match(account,/call\("\/v1\/session\/profiles",new JSONObject\(\),captured\.token\)/);
+  assert.match(account,/call\("\/v1\/session\/profiles",new JSONObject\(\)\.put\("beeeps",true\),captured\.token\)/);
   assert.match(account,/if\(session!=captured\|\|closed\)/);
   const activity=fs.readFileSync(source+'MainActivity.java','utf8');
   const snapshot=activity.slice(activity.indexOf('JSONObject snapshot()'),activity.indexOf('private void reply('));

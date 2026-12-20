@@ -1,5 +1,5 @@
 export const PUBLIC_SCRIPTS = [
-  'setup-go.ps1', 'setup-android.ps1', 'build-core.ps1', 'build-android.ps1',
+  'setup-go.ps1', 'setup-android.ps1', 'build-core.ps1', 'build-android.ps1', 'build-beeeps.ps1',
   'build-preview-android.ps1', 'build-icons.mjs', 'build-flags.mjs', 'package-native-source.ps1',
   'fetch-runtime.mjs', 'fetch-naive.mjs', 'sync-android.mjs', 'package-installer.mjs',
   'release-key.mjs', 'sign-release.mjs', 'preview-release-draft.mjs',

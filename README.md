@@ -1,4 +1,4 @@
-# Zphone 0.6.10
+# Zphone 1.0.0
 
 Early-access VPN client for Windows x64 and Android arm64. Downloading the app
 does not grant VPN access. Sign in through the main bot
@@ -11,7 +11,7 @@ with the same signing certificate. See [installation and verification](TESTING.m
 
 ## Features
 
-- Automatic or manual TrustTunnel, Mieru, NaiveProxy, AmneziaWG and Hysteria 2.
+- Automatic or manual TrustTunnel, Mieru, NaiveProxy, AmneziaWG, Hysteria 2 and BEEEPS.
 - Application-based split tunneling, recovery and local diagnostics.
 - Windows tray and startup settings; Android foreground traffic notification.
 - Signed update metadata, priority notices and explicit installation.
@@ -27,8 +27,9 @@ expired sessions require sign-in again. File-only installations do not request
 account profiles. A deliberate manual import takes precedence for that version.
 
 The test channel is separate from stable. Update installation is blocked while
-this app's VPN is active. Windows requests administrator rights, including
-opt-in startup; it does not bypass UAC. There is no persistent OS-enforced
+this app's VPN is active. Windows installation requires administrator rights
+to register the VPN service. The client starts and connects without elevation.
+There is no persistent OS-enforced
 kill switch.
 
 ### IPv6 And Split Tunneling
@@ -79,6 +80,7 @@ node scripts/fetch-naive.mjs
 .\scripts\setup-go.ps1
 .\scripts\setup-android.ps1
 .\scripts\build-core.ps1
+.\scripts\build-beeeps.ps1
 npm test
 npm run build:icons
 npm run build
@@ -89,8 +91,8 @@ npm run package:installer
 
 For an upgrade release, first verify the existing external Android keystore
 and password file are present. Do not use the script's first-time key-generation
-path for an upgrade. Package `org.zphone.preview` uses versionCode 19 for 0.6.10
-(build android-20261015.3; Windows build windows-20261015.3).
+path for an upgrade. Package `org.zphone.preview` uses versionCode 28 for 1.0.0
+(build android-20261220.1; Windows build windows-20261220.3).
 A different certificate cannot replace an existing installation. Do not uninstall
 a working client to bypass this check.
 

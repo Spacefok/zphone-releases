@@ -12,7 +12,7 @@ import java.util.zip.ZipEntry;
 import java.util.zip.ZipOutputStream;
 
 final class Diagnostics {
-    static final String VERSION="0.6.15",BUILD="android-20261202.1";
+    static final String VERSION="1.0.0",BUILD="android-20261220.1";
     private static Diagnostics instance;
     private final File directory;
     private final String session=UUID.randomUUID().toString();

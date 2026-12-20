@@ -14,7 +14,7 @@ health.check health.failed health.proxy_ok recovery.request recovery.wait recove
 cleanup.failed diagnose.error network.error network.snapshot network.snapshot_failed traffic.totals traffic.error traffic.unavailable account.request report.accepted report.failed`.split(/\s+/));
 const enums={
   platform:['windows','android'],status:['off','connecting','checking','recovering','connected','disconnecting','error'],
-  location:['auto',...LOCATION_CODES],protocol:['auto','TrustTunnel','Mieru','NaiveProxy','AmneziaWG','Hysteria2'],
+  location:['auto',...LOCATION_CODES],protocol:['auto','TrustTunnel','Mieru','NaiveProxy','AmneziaWG','Hysteria2','BEEEPS'],
   mode:['isolated','vpn','on','off','auto','unknown'],splitMode:['all','exclude','include'],networkType:['wifi','mobile','ethernet','vpn','other','none','unknown'],
   operation:['start','poll','redeem','profiles','logout','report','parse','request','cleanup'],transport:['system','secure-dns','proxy'],phase:['resolve','request'],
   stage:['startup','core','helper','tunnel','health','start','proxy','check','connect','launch','api','reachability','android-tunnel','vpn-reachability','probe','cleanup'],

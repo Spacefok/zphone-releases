@@ -23,7 +23,7 @@ final class IssueReport {
     static {
         ENUMS.put("platform",words("windows android"));
         ENUMS.put("status",words("off connecting checking recovering connected disconnecting error"));ENUMS.put("connectionStatus",ENUMS.get("status"));
-        Set<String> locations=new HashSet<>(Countries.locationCodes());locations.add("auto");ENUMS.put("location",locations);ENUMS.put("protocol",words("auto TrustTunnel Mieru NaiveProxy AmneziaWG Hysteria2"));
+        Set<String> locations=new HashSet<>(Countries.locationCodes());locations.add("auto");ENUMS.put("location",locations);ENUMS.put("protocol",words("auto TrustTunnel Mieru NaiveProxy AmneziaWG Hysteria2 BEEEPS"));
         ENUMS.put("mode",words("isolated vpn on off auto unknown"));ENUMS.put("splitMode",words("all exclude include"));ENUMS.put("networkType",words("wifi mobile ethernet vpn other none unknown"));
         ENUMS.put("operation",words("start poll redeem profiles logout report parse request cleanup"));ENUMS.put("transport",words("system secure-dns proxy"));ENUMS.put("phase",words("resolve request"));
         ENUMS.put("stage",words("startup core helper tunnel health start proxy check connect launch api reachability android-tunnel vpn-reachability probe cleanup"));

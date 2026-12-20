@@ -1,0 +1,120 @@
+/* Navigation and the connection surface share one layout in Electron and WebView. */
+.sidebar{width:205px;padding:31px 14px 22px}
+.wordmark{font-weight:700;gap:11px}
+.brand-mark{width:35px;height:35px;border-radius:8px}
+.side-nav{gap:7px;margin-top:45px}
+.nav-item{font-size:14px;min-height:48px;gap:12px;padding:12px 13px;font-weight:500}
+.nav-item[aria-current=page]{background:var(--selected);color:var(--good);font-weight:650}
+.side-foot{padding:18px 10px 0;border-top:1px solid var(--line);gap:10px}
+.side-foot span{display:flex;align-items:center;gap:8px}
+.side-foot span:first-child{color:var(--text);font-size:13px;font-weight:500}
+.side-foot .lucide{width:16px;height:16px}
+#app[data-layout=desktop] footer{display:none}
+#app[data-layout=mobile] .mobile-header{padding:15px 20px}
+#app[data-layout=mobile] .bottom-nav .nav-item{border-radius:0;font-weight:500;font-size:11px;gap:6px;min-height:55px}
+.bottom-nav .nav-item[aria-current=page]{background:none;font-weight:650}
+.bottom-nav .nav-item[aria-current=page] svg{stroke-width:2.4}
+#app[data-layout=mobile][data-view=home] .mobile-header{display:none}
+.home{display:flex;flex-direction:column;min-height:100dvh}
+.home .update-banner{margin:0;padding:16px 24px}
+.connection-panel{
+  position:relative;min-height:clamp(340px,53dvh,580px);flex:1;
+  background:var(--soft);border-bottom:1px solid var(--line);
+  display:flex;flex-direction:column;align-items:center;justify-content:center;
+  text-align:center;padding:56px 24px 30px;
+}
+.network{display:flex;align-items:center;gap:7px;position:absolute;inset:22px 24px auto auto;font-size:13px;font-weight:600}
+.network .lucide{width:16px;height:16px}
+.connection-state{max-width:100%;margin-bottom:clamp(24px,5dvh,52px)}
+.connection-state h1{font-size:32px;font-weight:700;line-height:1.16;text-wrap:balance;overflow-wrap:anywhere}
+.connection-state p{color:var(--muted);margin-top:7px;line-height:1.4;font-size:15px;font-weight:500;text-wrap:balance}
+.power-space{--diameter:136px;display:grid;place-items:center;flex:none;width:var(--diameter);height:var(--diameter)}
+.power{
+  display:grid;place-items:center;width:100%;height:100%;border-radius:50%;
+  color:var(--text);background:var(--panel);border:2px solid var(--line);
+  box-shadow:0 5px 16px #001c2320,0 0 0 9px var(--bg),0 0 0 10px var(--line);
+}
+.power .lucide{width:45%;height:45%;stroke-width:1.9}
+.power:focus-visible{outline:3px solid var(--good);outline-offset:3px}
+.power[data-state=connected]{background:var(--accent);border-color:#dafba8;color:var(--accent-text)}
+.power[data-state=error]{color:#a63625;background:#fff2ec}
+.power:disabled{opacity:1}
+@media(hover:hover){
+  .power:hover:enabled{box-shadow:0 5px 20px #001c2329,0 0 0 9px var(--bg),0 0 0 10px var(--good)}
+}
+.route-label{margin-top:30px;font-size:16px;line-height:22px;font-weight:600}
+.home-controls,.view{width:100%;max-width:622px;padding:30px 34px 32px;margin:0 auto}
+.route-summary{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
+.route-summary h2{font-size:19px}
+.latency{display:flex;align-items:center;gap:7px;color:var(--muted);font-size:12px;font-variant-numeric:tabular-nums}
+.latency svg,.warning-copy svg{width:16px;height:16px}
+.home[data-state=connected] .latency{color:var(--good)}
+.choices{display:grid;gap:12px;margin:19px 0 4px}
+.choices .choice{background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:13px 17px;min-height:78px;gap:15px}
+.choices .choice:hover{background:var(--soft);border-color:var(--muted)}
+.choice-copy{gap:2px}
+.choice-copy strong,.option strong{font-weight:600;font-size:16px}
+.choice-icon{width:40px;height:40px;background:var(--soft);border-radius:8px;display:grid;place-items:center;color:var(--good);flex:none}
+.choice>.lucide:last-child{width:19px}
+.country-flag,.option>.country-flag{border-radius:4px}
+.details{margin:13px auto 0;font-size:13px;gap:9px}
+.details .lucide{width:17px;height:17px}
+.location-warning,.option .warning-copy{color:var(--warning);display:flex;align-items:flex-start;gap:8px}
+.location-warning{margin-top:14px;font-size:13px;line-height:1.52;background:var(--caution);padding:13px 15px;border-radius:8px}
+.location-warning svg{width:17px;height:17px;margin-top:2px}
+.option .warning-copy{align-items:center;gap:5px}
+.view{padding-top:40px;padding-bottom:38px}
+.view h2{font-size:25px;line-height:1.25}
+.section-caption{font-size:14px;font-weight:650;color:var(--text);margin:28px 0 8px}
+.view .switch-row,.setting-state,.mode-option{font-size:14px;line-height:1.45}
+.account-view{padding-top:26px}
+.account-status{display:flex;align-items:center;gap:8px;margin:14px 0 19px}
+.account-status::before{content:"";height:8px;width:8px;background:currentColor;border-radius:50%}
+.primary{font-weight:600;min-height:48px}
+.sheet-head{margin-bottom:7px}
+.option[aria-pressed=true]{background:var(--selected);border-radius:7px;border-color:transparent}
+.option{padding:11px 12px;min-height:66px}
+.option>span small{font-size:12px}
+#app[data-layout=mobile] .home{min-height:calc(100dvh - 68px - env(safe-area-inset-bottom))}
+#app[data-layout=mobile] .connection-panel .wordmark{display:flex;position:absolute;inset:15px auto auto 18px;font-size:18px;gap:8px}
+.connection-panel .wordmark{display:none}
+.connection-panel .brand-mark{width:30px;height:30px}
+#app[data-layout=mobile] .network{inset:20px 18px auto auto}
+@media(max-width:720px){
+  .sidebar{width:68px;padding:22px 8px}
+  .sidebar .wordmark{padding:0;justify-content:center}
+  .sidebar .wordmark>span,.sidebar .nav-item span,.side-foot{display:none}
+  .sidebar .nav-item{justify-content:center}
+}
+@media(max-width:540px),(max-height:680px){
+  .connection-panel{min-height:322px;padding:63px 16px 24px}
+  .network{font-size:12px;inset:15px 18px auto auto}
+  .connection-state{margin-bottom:32px}
+  .connection-state h1{font-size:26px}
+  .connection-state p{font-size:14px}
+  .power-space{--diameter:110px}
+  .route-label{font-size:15px;margin-top:25px}
+  .view,.home-controls{padding:21px 20px}
+  .view h2{font-size:22px}
+  .route-summary h2{font-size:17px}
+  .choices{margin-top:14px;gap:9px}
+  .choices .choice{padding:10px 13px;min-height:69px;gap:12px}
+  .details{margin-top:8px}
+}
+@media(max-width:370px){
+  .view,.home-controls{padding:18px 14px}
+  .route-summary h2{font-size:16px}
+  .latency{font-size:11px;gap:4px}
+  #app[data-layout=mobile] .bottom-nav .nav-item{font-size:10px}
+  .connection-state h1{font-size:23px}
+  .segment button{gap:4px;font-size:12px}
+}
+@media(max-height:740px) and (max-width:540px){
+  .connection-panel{min-height:274px;padding:58px 14px 18px}
+  .connection-state{margin-bottom:23px}
+  .power-space{--diameter:96px}
+  .route-label{margin-top:19px}
+  .home-controls{padding-top:15px;padding-bottom:12px}
+  .location-warning{margin-top:10px;font-size:12px;line-height:1.45;padding:10px 11px}
+  .details{margin-top:3px}
+}

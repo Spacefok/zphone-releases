@@ -13,12 +13,12 @@ test('branding changes display names without changing upgrade or storage identit
   const pkg=JSON.parse(await read('package.json')),lock=JSON.parse(await read('package-lock.json'));
   assert.equal(pkg.version,VERSION);assert.equal(lock.version,VERSION);assert.equal(lock.packages[''].version,VERSION);
   assert.equal(config.productName,'Zphone');assert.equal(config.appId,'org.zphone.preview');
-  assert.equal(config.executableName,'Zphone-Preview');assert.equal(config.win.requestedExecutionLevel,'requireAdministrator');
+  assert.equal(config.executableName,'Zphone-Preview');assert.equal(config.win.requestedExecutionLevel,'asInvoker');
   assert.equal(config.nsis.deleteAppDataOnUninstall,false);assert.equal(config.win.icon,'build/icon.ico');
   const main=await read('desktop/main.cjs');
   assert.match(main,/app\.setName\('Zphone'\)/);
   assert.match(main,/app\.setPath\('userData',path\.join\(app\.getPath\('appData'\),'ZphonePreview'\)\)/);
-  assert.match(main,/name:'ZphonePreview',elevation:true/);
+  assert.match(main,/name:finQA\?'ZphoneFinQA':'ZphonePreview'/);
   assert.match(main,/mode:'isolated'/);
   const gradle=await read('android/app/build.gradle');
   assert(gradle.includes(`versionName '${VERSION}'`));assert.match(gradle,/applicationId 'org.zphone.preview'/);

@@ -11,7 +11,8 @@ import java.util.Iterator;
 
 final class SettingsStore {
     private static final String[] TEXT={"location","protocol","theme","split"};
-    private static final String[] FLAGS={"snowfall","autoCheckUpdates","autoDownloadUpdates","updateWifiOnly"};
+    static final String ACTIVE_RELAY="beeepsActiveRelay";
+    private static final String[] FLAGS={"snowfall","autoCheckUpdates","autoDownloadUpdates","updateWifiOnly",ACTIVE_RELAY};
     interface Storage {
         JSONObject read() throws Exception;
         void write(JSONObject value) throws Exception;

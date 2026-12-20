@@ -1,5 +1,7 @@
 import {execFile} from 'node:child_process';
 import {promisify} from 'node:util';
+import ipaddr from 'ipaddr.js';
+import {normalizeNetwork} from '../shared/split-tunnel.mjs';
 const run=promisify(execFile);
 
 export async function reportNetworkType(){
@@ -20,16 +22,47 @@ export function conflictingAdapters({adapters,routedInterfaces}) {
   });
 }
 
-export async function windowsNetworkStatus() {
+// Do not accept default routes, split defaults or arbitrary public routes from another tunnel.
+// Only retain its existing private networks and explicitly approved public prefixes.
+export function workNetwork(state,split={}){
+  const conflicts=conflictingAdapters(state),workRoutes=new Set();
+  if(!split.compatibility)return {conflicts,workRoutes:[]};
+  const blocked=conflicts.filter(adapter=>{
+    if(adapter.Name==='ZphoneTest'||state.routedInterfaces.includes(adapter.ifIndex)||!Array.isArray(state.routes))return true;
+    const routes=state.routes.filter(r=>r.InterfaceIndex===adapter.ifIndex);
+    if(!routes.length)return true;
+    const approved=[];
+    for(const route of routes){
+      let cidr;
+      try{cidr=normalizeNetwork(route.DestinationPrefix);}catch{return true;}
+      const [address,bits]=ipaddr.parseCIDR(cidr);
+      const within=prefix=>{
+        const [net,width]=ipaddr.parseCIDR(prefix);
+        return net.kind()===address.kind()&&bits>=width&&address.match(net,width);
+      };
+      if(['127.0.0.0/8','169.254.0.0/16','224.0.0.0/4','255.255.255.255/32','fe80::/10','ff00::/8','::1/128'].some(within))continue;
+      if(!['10.0.0.0/8','172.16.0.0/12','192.168.0.0/16','fc00::/7'].some(within)&&
+          (bits<8||!split.networks?.includes(cidr)))return true;
+      approved.push(cidr);
+    }
+    if(!approved.length||workRoutes.size+approved.length>128)return true;
+    for(const cidr of approved)workRoutes.add(cidr);
+    return false;
+  });
+  return {conflicts:blocked,workRoutes:[...workRoutes]};
+}
+
+export async function windowsNetworkStatus(split={}) {
   const script=`$ErrorActionPreference='Stop'
 $a=@(Get-NetAdapter -IncludeHidden | Select-Object Name,InterfaceDescription,Status,ifIndex)
 $v4=@(Find-NetRoute -RemoteIPAddress 1.1.1.1 | Select-Object -ExpandProperty InterfaceIndex)
 $v6=@(Find-NetRoute -RemoteIPAddress 2001:4860:4860::8888 -ErrorAction SilentlyContinue | Select-Object -ExpandProperty InterfaceIndex)
 $admin=([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
-@{adapters=$a;routedInterfaces=@(($v4+$v6)|Select-Object -Unique);admin=$admin}|ConvertTo-Json -Compress -Depth 4`;
+$routes=@(${split.compatibility?'Get-NetRoute -PolicyStore ActiveStore | Select-Object InterfaceIndex,DestinationPrefix':''})
+@{adapters=$a;routedInterfaces=@(($v4+$v6)|Select-Object -Unique);admin=$admin;routes=$routes}|ConvertTo-Json -Compress -Depth 4`;
   const result=await run('powershell.exe',['-NoProfile','-NonInteractive','-Command',script],{windowsHide:true,timeout:15000});
   const state=JSON.parse(result.stdout);
-  return {...state,conflicts:conflictingAdapters(state)};
+  return {...state,...workNetwork(state,split)};
 }
 
 export async function windowsNetworkDiagnostics() {

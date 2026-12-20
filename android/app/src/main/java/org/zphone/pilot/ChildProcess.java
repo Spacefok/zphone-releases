@@ -23,6 +23,11 @@ final class ChildProcess {
         }catch(Exception e){process.destroy();throw e;}
     }
     boolean isAlive(){return process.isAlive();}
+    synchronized void sendLine(String value) throws IOException {
+        OutputStream pipe=process.getOutputStream();
+        pipe.write((value+"\n").getBytes(StandardCharsets.UTF_8));
+        pipe.flush();
+    }
     void stop() throws Exception {
         if(!process.isAlive())return;
         process.destroy();if(process.waitFor(2,TimeUnit.SECONDS))return;

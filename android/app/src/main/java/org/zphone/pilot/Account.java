@@ -139,7 +139,7 @@ final class Account {
     JSONObject profiles() throws Exception {return profiles(session);}
     JSONObject profiles(Session captured) throws Exception {
         if(captured==null||session!=captured)throw new Exception("Сначала войдите через бота.");
-        JSONObject result=call("/v1/session/profiles",new JSONObject(),captured.token);
+        JSONObject result=call("/v1/session/profiles",new JSONObject().put("beeeps",true),captured.token);
         if(session!=captured||closed)throw new Exception("Account changed");
         if(!result.optString("state").equals("ready"))throw new Exception("Доступ одобрен, подключения ещё готовятся.");return result.getJSONObject("bundle");
     }

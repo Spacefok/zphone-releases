@@ -16,7 +16,7 @@ if(!output)throw Error('Output directory required');
   try{
     browser=await chromium.launch({headless:true,...(process.env.ZPHONE_CHROMIUM_PATH?{executablePath:process.env.ZPHONE_CHROMIUM_PATH}:{})});
     const origin=`http://127.0.0.1:${server.address().port}`;
-    for(const [platform,width,height] of [['windows',960,810],['android',412,915],['android',320,700]])for(const theme of ['dark','light']){
+    for(const [platform,width,height] of [['windows',960,810],['windows',380,620],['android',412,915],['android',320,700]])for(const theme of ['dark','light']){
       const page=await browser.newPage({viewport:{width,height},reducedMotion:'reduce'}),errors=[];
       page.on('pageerror',error=>errors.push(error.message));
       await page.route('**/*',route=>new URL(route.request().url()).origin===origin?route.continue():route.abort());
@@ -38,6 +38,46 @@ if(!output)throw Error('Output directory required');
       assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
       await page.screenshot({path:path.join(output,`${platform}-${width}-${theme}-countries.png`)});
       await page.locator('[data-action="closeModal"]').click();
+      const capture=async name=>{
+        assert(!await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),name+' overflow');
+        await page.screenshot({path:path.join(output,`${platform}-${width}-${theme}-${name}.png`)});
+      };
+      await page.evaluate(()=>{
+        const s=window.qaState;
+        s.profiles.push({location:'ITA',country:'IT',protocol:'Mieru',id:'it'},{location:'FIN',protocol:'BEEEPS',id:'beeeps'});
+        Object.assign(s.settings,{location:'FIN',protocol:'BEEEPS'});
+        window.qaNotify(s);
+      });
+      assert.equal(await page.locator('.location-warning').count(),0);
+      await capture('home');
+      await picker.click();
+      assert.equal(await page.locator('.warning-copy').count(),1);
+      await capture('locations');
+      await page.locator('.sheet [data-value="ITA"]').click();
+      await page.locator('.location-warning').waitFor({timeout:2000});
+      assert.equal(await page.evaluate(()=>window.qaState.settings.protocol),'auto');
+      await capture('italy');
+      await page.evaluate(()=>{
+        const s=window.qaState;
+        s.settings.location='auto';
+        s.connection={status:'connected',latency:53,route:{location:'DEU',country:'IT',protocol:'Mieru'}};
+        window.qaNotify(s);
+      });
+      assert.equal(await page.locator('.location-warning').count(),1);
+      await page.evaluate(()=>{
+        const s=window.qaState;
+        Object.assign(s.settings,{location:'FIN',protocol:'BEEEPS'});
+        s.connection.route={location:'FIN',country:'FI',protocol:'BEEEPS'};
+        window.qaNotify(s);
+      });
+      assert.equal(await page.locator('.location-warning').count(),0);
+      await capture('connected');
+      await page.evaluate(()=>{
+        const s=window.qaState;
+        s.connection={status:'off'};
+        Object.assign(s.settings,{location:'DEU',protocol:'AmneziaWG'});
+        window.qaNotify(s);
+      });
       await page.evaluate(()=>{window.qaState.profiles=window.qaState.profiles.slice(0,1);window.qaNotify(window.qaState);});
       await picker.click();
       assert.deepEqual(await page.locator('.sheet [data-action="select"]').evaluateAll(nodes=>nodes.map(n=>n.dataset.value)),['auto','DEU']);
@@ -47,6 +87,8 @@ if(!output)throw Error('Output directory required');
       assert.deepEqual(await page.locator('.sheet [data-action="select"]').evaluateAll(nodes=>nodes.map(n=>n.dataset.value)),['auto']);
       await page.locator('[data-action="closeModal"]').click();
       const nav=platform==='android'?'.bottom-nav':'.side-nav';
+      await page.locator(`${nav} [data-value="settings"]`).click();
+      await capture('settings');
       await page.locator(`${nav} [data-value="account"]`).click();
       for(const status of ['pending','refreshing','current','deferred','retry','sign_in']){
         await page.evaluate(status=>{window.qaState.profileSync={state:status};window.qaNotify(window.qaState);},status);

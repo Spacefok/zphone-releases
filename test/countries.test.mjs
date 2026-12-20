@@ -9,6 +9,8 @@ import {Engine} from '../desktop/engine.mjs';
 const base={id:'test',location:'DEU',protocol:'TrustTunnel',server:'192.0.2.1',port:443,username:'test',password:'test-only',sni:'test.example'};
 const bundle=profiles=>({format:'zphone-test-v1',scope:'test',profiles});
 const checked=profile=>validateBundle(bundle([profile])).profiles[0];
+const fixtureCert='-----BEGIN CERTIFICATE-----\nAQID\n-----END CERTIFICATE-----';
+const fixtureKey='-----BEGIN LABEL-----\nAQID\n-----END LABEL-----'.replaceAll('LABEL','PRIVATE KEY');
 
 test('249 assigned countries round-trip alpha-2/alpha-3 on both platforms',()=>{
   assert.equal(COUNTRIES.length,249);assert.equal(new Set(COUNTRIES).size,249);
@@ -40,12 +42,13 @@ test('legacy IDs infer countries and explicit Czech metadata preserves the logic
   assert.equal(candidates([p],'DEU').length,1);assert.equal(candidates([p],'CZ').length,0);
 });
 
-test('one location can contain all five protocols but must have one country',()=>{
+test('one location can contain all six protocols but must have one country',()=>{
   const key='a'.repeat(43)+'=';
   const profiles=PROTOCOLS.map((protocol,index)=>({...base,id:'test-'+index,country:'CZ',protocol,
+    ...(protocol==='BEEEPS'?{ca:fixtureCert,cert:fixtureCert,privateKey:fixtureKey}:{}),
     ...(protocol==='AmneziaWG'?{ip:'10.9.0.2',mtu:1280,privateKey:key,publicKey:key,presharedKey:key,awg:{version:3,'header-protection-key':key}}:{})}));
   const clean=validateBundle(bundle(profiles));
-  assert.equal(clean.profiles.length,5);
+  assert.equal(clean.profiles.length,6);
   assert.deepEqual(availableLocations(publicProfiles(clean)),[{location:'DEU',country:'CZ'}]);
   for(const protocol of PROTOCOLS)assert.equal(candidates(clean.profiles,'DEU',protocol).length,1);
   for(const country of ['DE','FI',undefined]){

@@ -1,8 +1,18 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {readFile} from 'node:fs/promises';
 import {Account} from '../desktop/account.mjs';
 import {accessEndpoints,canRetryAccess} from '../shared/account-policy.mjs';
 const config={baseUrl:'https://first.example',baseUrls:['https://first.example','https://second.example','https://third.example'],botUsername:'example_bot'};
+test('shipped Android and Windows configs agree on all three distinct login gateways',async()=>{
+  const [windows,android]=await Promise.all(['../updates.json','../android/app/src/main/assets/updates.json'].map(async file=>
+    JSON.parse(await readFile(new URL(file,import.meta.url),'utf8')).auth));
+  const origins=accessEndpoints(windows);
+  assert.equal(origins.length,3);
+  assert.equal(windows.baseUrl,origins[0]);
+  assert.equal(android.baseUrl,origins[0]);
+  assert.deepEqual(accessEndpoints(android),origins);
+});
 test('fallback validates every origin before sending credentials',()=>{
   for(const bad of ['http://example.com','https://user:pass@example.com','https://example.com/private','https://example.com?x=1','https://example.com#x'])assert.throws(()=>accessEndpoints({...config,baseUrls:[config.baseUrl,bad]}));
   assert.throws(()=>accessEndpoints({baseUrls:[]}));assert.throws(()=>accessEndpoints({baseUrls:Array(4).fill(config.baseUrl)}));

@@ -1,14 +1,25 @@
 const {app,BrowserWindow,ipcMain,dialog,safeStorage,shell,session,net,powerMonitor,Tray,Menu,nativeImage}=require('electron');
 const {createTray}=require('./tray.cjs');
 const {createStartup,shouldStartHidden}=require('./startup.cjs');
+const {requestVpnConsent,consumeVpnRequest}=require('./vpn-consent.cjs');
 const fs=require('node:fs/promises');
 const path=require('node:path');
 const os=require('node:os');
 let window,engine,logger,networkTimer,updateTimer,trayController,profileRefresh,serviceProbes,bundle=null,settings={location:'auto',protocol:'auto',theme:'system',mode:'isolated',startInTray:false,snowfall:true,autoCheckUpdates:true,autoDownloadUpdates:false,split:{mode:'all',apps:[]}},quitting=false,showRequested=false;
 const root=path.resolve(__dirname,'..');
-const build='windows-20261202.1';
-app.setName('Zphone');
-app.setPath('userData',path.join(app.getPath('appData'),'ZphonePreview'));
+const build='windows-20261220.3';
+// QA uses its own profile vault and login item.
+const finQA=app.isPackaged&&require('../package.json').zphoneFinQA===true;
+const serviceEnabled=app.isPackaged&&(finQA?require('../package.json').zphoneServiceQA:require('../package.json').zphoneService)===true;
+if(finQA){
+  app.setName('Zphone QA');
+  app.setPath('userData',path.join(app.getPath('appData'),'ZphoneFinQA'));
+  settings.autoCheckUpdates=false;
+}else{
+  app.setName('Zphone');
+  app.setPath('userData',path.join(app.getPath('appData'),'ZphonePreview'));
+}
+consumeVpnRequest(app,process.argv).then(resumeVpn=>{
 if(!app.requestSingleInstanceLock()){app.quit();}
 else {
 app.on('second-instance',()=>{showRequested=true;if(trayController)trayController.show();else{window?.show();window?.focus();}});
@@ -35,7 +46,7 @@ app.whenReady().then(async()=>{
   const settingsStore=new SettingsStore(path.join(storage,'settings.json'),settings,{logger});
   settings=await settingsStore.load();
   settings.startInTray=settings.startInTray===true;
-  const startup=createStartup({app,storedPath:settings.startupPath,name:'ZphonePreview',elevation:true});
+  const startup=createStartup({app,storedPath:settings.startupPath,name:finQA?'ZphoneFinQA':'ZphonePreview'});
   if(startup.read().legacy){try{settings=await settingsStore.update(value=>({...value,startupPath:process.execPath}),()=>startup.set(true));logger.write('startup.migrated');}catch(error){logger.write('startup.migration_failed',{error});}}
   let profileMarker=null;
   try{if(safeStorage.isEncryptionAvailable()){const stored=JSON.parse(safeStorage.decryptString(await fs.readFile(vault)));bundle=validateBundle(stored);profileMarker=stored.profileSync||null;}}catch(error){logger.write('access.load_failed',{code:error.code||'invalid_or_unreadable'});}
@@ -65,21 +76,28 @@ app.whenReady().then(async()=>{
   const {recoveryProof}=await import('./account-recovery.mjs');
   account.recoveryProof=()=>recoveryProof(bundle);
   await account.restore();
-  const installed=app.isPackaged&&await fs.access(path.join(process.resourcesPath,'app-update.yml')).then(()=>true,()=>false);
+  const installed=!finQA&&app.isPackaged&&await fs.access(path.join(process.resourcesPath,'app-update.yml')).then(()=>true,()=>false);
   updates=new Updates({config:updateConfig,version:VERSION,installed,logger,notify,fetcher:(url,options)=>net.fetch(String(url),options)});
   const autoUpdate=async()=>{if(!settings.autoCheckUpdates||quitting)return;const result=await updates.check();if(result.state==='available'&&settings.autoDownloadUpdates)await updates.download();};
   updateTimer=setInterval(()=>void autoUpdate(),6*60*60*1000);updateTimer.unref();
   const initialCheck=setTimeout(()=>void autoUpdate(),3000);initialCheck.unref();
   const runtime=app.isPackaged?path.join(process.resourcesPath,'runtime'):path.join(root,'runtime','windows');
-  const preflight=async mode=>{
+  const preflight=async (mode,allowConsent=false)=>{
     if(mode!=='vpn')return;
-    const check=await windowsNetworkStatus();
+    const check=await windowsNetworkStatus(settings.split);
     logger.write('connection.preflight',{admin:check.admin,conflicts:check.conflicts.map(a=>a.Name),routedInterfaces:check.routedInterfaces});
     if(check.conflicts.length)throw Object.assign(Error('Обнаружен другой VPN. Он не будет изменён. Отключите его самостоятельно перед повторным подключением.'),{code:'VPN_CONFLICT'});
-    if(!check.admin)throw Object.assign(Error('Для VPN-режима запустите Zphone от имени администратора.'),{code:'ADMIN_REQUIRED'});
+    if(!check.admin&&!serviceEnabled){
+      if(allowConsent&&app.isPackaged&&!quitting){
+        await requestVpnConsent(app);
+        return null;
+      }
+      throw Object.assign(Error('Windows не предоставила права для VPN. Запустите Zphone от имени администратора.'),{code:'ADMIN_REQUIRED'});
+    }
+    return check.workRoutes;
   };
   let profileConnectionStatus='off',online=net.isOnline();
-  engine=new Engine({binary:path.join(runtime,'mihomo.exe'),directory:path.join(storage,'session'),onState:state=>{
+  engine=new Engine({binary:path.join(runtime,'mihomo.exe'),serviceBinary:serviceEnabled?path.join(runtime,'zphone-service.exe'):null,directory:path.join(storage,'session'),onState:state=>{
     serviceProbes?.stateChanged();
     notify();
     if(state.status!==profileConnectionStatus){profileConnectionStatus=state.status;if(['off','error'].includes(state.status))void profileRefresh?.wake();}
@@ -106,10 +124,23 @@ app.whenReady().then(async()=>{
   window.webContents.session.setPermissionRequestHandler((_,__,callback)=>callback(false));
   window.webContents.on('render-process-gone',(_,details)=>logger.write('renderer.exit',{reason:details.reason,exitCode:details.exitCode}));
   const entry=path.join(root,'dist','index.html');
+  const connect=(resuming=false)=>profileRefresh.connect(async()=>{
+    if(process.env.ZPHONE_QA_NO_VPN==='1')throw Error('Подключения выключены на время проверки обновлений.');
+    if(updates.state.state==='installing')throw Error('Дождитесь завершения установки обновления.');
+    if(busy()||quitting||resuming&&settings.mode!=='vpn')return snapshot();
+    logger.write('user.connect',{location:settings.location,protocol:settings.protocol,mode:settings.mode});
+    await captureNetwork('before.connect',true);
+    if(!bundle)throw Error('Сначала добавьте подключение.');
+    if(settings.mode==='vpn'&&settings.split.mode==='include'&&!settings.split.apps.length)throw Error('Выберите хотя бы одно приложение для VPN.');
+    const current=settings;
+    const workRoutes=await preflight(current.mode,!resuming);
+    if(quitting||workRoutes===null)return snapshot();
+    if(current!==settings)throw Error('Настройки изменились. Повторите подключение.');
+    engine.start(bundle.profiles,{...settings,workRoutes},settings.mode);return snapshot();
+  });
   ipcMain.handle('zphone',async(event,command,data)=>{
     if(event.sender!==window.webContents||event.senderFrame!==window.webContents.mainFrame)throw Error('Invalid sender');
     try{
-    if(command==='connect'&&process.env.ZPHONE_QA_NO_VPN==='1')throw Error('Подключения выключены на время проверки обновлений.');
     if(command==='snapshot')return snapshot();
     if(command==='openSupport'){if(!/^\w{5,32}$/.test(updateConfig.auth?.botUsername||''))throw Error('Адрес поддержки ещё не настроен.');await shell.openExternal('https://t.me/'+updateConfig.auth.botUsername);return {ok:true};}
     if(command==='accountBegin'||command==='accountOpenBot'){
@@ -163,18 +194,7 @@ app.whenReady().then(async()=>{
       },()=>{if(data.startWithWindows!==undefined){startup.set(data.startWithWindows);logger.write('startup.changed',{enabled:data.startWithWindows});}});
       const {startupPath,...loggedSettings}=settings;logger.write('settings.changed',{...loggedSettings,split:{mode:settings.split.mode,count:settings.split.apps.length}});notify();return snapshot();
     }
-    if(command==='connect'){
-      return profileRefresh.connect(async()=>{
-      if(updates.state.state==='installing')throw Error('Дождитесь завершения установки обновления.');
-      if(busy())return snapshot();
-      logger.write('user.connect',{location:settings.location,protocol:settings.protocol,mode:settings.mode});
-      await captureNetwork('before.connect',true);
-      if(!bundle)throw Error('Сначала добавьте подключение.');
-      if(settings.mode==='vpn'&&settings.split.mode==='include'&&!settings.split.apps.length)throw Error('Выберите хотя бы одно приложение для VPN.');
-      await preflight(settings.mode);
-      engine.start(bundle.profiles,{...settings},settings.mode);return snapshot();
-      });
-    }
+    if(command==='connect')return await connect();
     if(command==='disconnect'){logger.write('user.disconnect');await engine.stop();await captureNetwork('after.disconnect',true);return snapshot();}
     if(command==='diagnose'){logger.write('user.diagnose');await captureNetwork('user.diagnose');try{return {ok:true,latency:await engine.check()};}catch(error){logger.write('diagnose.error',{error});return {ok:false,message:'Ответ через соединение не получен.'};}}
     if(command==='testPage'){
@@ -192,8 +212,16 @@ app.whenReady().then(async()=>{
     throw Error('Неизвестная команда.');
     }catch(error){logger.write('command.error',{command,error});throw error;}
   });
-  await window.loadFile(entry);if(!quitting){void profileRefresh.wake();const hidden=shouldStartHidden(settings,trayController)&&!showRequested;if(!hidden)window.show();logger.write('startup.ready',{hidden});}
+  await window.loadFile(entry);
+  if(!quitting){
+    const hidden=shouldStartHidden(settings,trayController)&&!showRequested&&!resumeVpn;
+    if(!hidden)window.show();
+    logger.write('startup.ready',{hidden});
+    if(resumeVpn)await connect(true).catch(error=>engine.update({status:'error',error:error.message}));
+    void profileRefresh.wake();
+  }
 }).catch(error=>{if(quitting)return;logger?.write('app.error',{error});logger?.flush();dialog.showErrorBox('Zphone',error.message);app.quit();});
 app.on('window-all-closed',()=>app.quit());
 app.on('before-quit',event=>{if(quitting)return;event.preventDefault();quitting=true;clearInterval(networkTimer);clearInterval(updateTimer);serviceProbes?.close();logger?.write('app.quit_requested');Promise.resolve(profileRefresh?.shutdown()).then(()=>engine?.stop()).catch(error=>logger?.write('shutdown.error',{error})).finally(()=>{trayController?.dispose();logger?.write('app.quit');logger?.flush();app.quit();});});
 }
+});

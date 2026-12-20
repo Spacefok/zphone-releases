@@ -1,5 +1,7 @@
 import {createIcons,Power,Shield,SlidersHorizontal,CircleHelp,ChevronRight,ChevronDown,Sparkles,Route,Hand,Activity,UserRound,Check,X,Sun,Moon,Monitor,Download,Upload,RefreshCw,FileText,ExternalLink,LockKeyhole,Wifi,Signal,ShieldCheck,TriangleAlert,ArrowRight,RotateCw,MessageCircle,LoaderCircle,KeyRound,FolderOpen,Flag} from 'lucide';
 import {request,subscribe,platform} from './bridge.js';
+import {Plus,Trash2,Globe,Network} from 'lucide';
+import {normalizeDomain,normalizeNetwork,validateSplit} from '../shared/split-tunnel.mjs';
 import {PROTOCOLS,VERSION,displayVersion} from '../shared/profiles.mjs';
 import {availableLocations,profileCountry,locationName,countryFlag} from '../shared/countries.mjs';
 import {createSnow} from './snow.js';
@@ -7,7 +9,9 @@ import {createMotion} from './motion.js';
 import {createIssueFlow,REPORT_CONSENT,REPORT_ACCEPTED} from './issue-report.js';
 import {createDiagnosticFlow} from './diagnostic-state.js';
 import './style.css';
+import './connection.css';
 const icons={Power,Shield,SlidersHorizontal,CircleHelp,ChevronRight,ChevronDown,Sparkles,Route,Hand,Activity,UserRound,Check,X,Sun,Moon,Monitor,Download,Upload,RefreshCw,FileText,ExternalLink,LockKeyhole,Wifi,Signal,ShieldCheck,TriangleAlert,ArrowRight,RotateCw,MessageCircle,LoaderCircle,KeyRound,FolderOpen,Flag};
+Object.assign(icons,{Plus,Trash2,Globe,Network});
 const root=document.getElementById('app');
 const snow=createSnow(document.getElementById('snow'));
 const motion=createMotion(root),regions=new WeakMap();
@@ -18,9 +22,11 @@ let view='home',overlay=null,message='',update=null,updateBusy=false,pending=fal
 const diagnosticFlow=createDiagnosticFlow(request);
 const issue=createIssueFlow(request);
 let apps=[],appsBusy=false,splitDraft=null,appQuery='',startupBusy=false;
+let splitTab='apps',routeInput={},subdomains=false;
+const routeTabs={apps:'Приложения',domains:'Домены',networks:'IP и сети'};
 let accountBusy=false,accountMessage='',firstSnapshot=true;
 const splitNames={all:'Все приложения',exclude:'Выбранные без VPN',include:'Только выбранные через VPN'};
-const names={auto:'Автоматически',TrustTunnel:'TrustTunnel',Mieru:'Mieru',NaiveProxy:'NaiveProxy',AmneziaWG:'AmneziaWG',Hysteria2:'Hysteria 2'};
+const names={auto:'Автоматически',TrustTunnel:'TrustTunnel',Mieru:'Mieru',NaiveProxy:'NaiveProxy',AmneziaWG:'AmneziaWG',Hysteria2:'Hysteria 2',BEEEPS:'BEEEPS'};
 const escape=value=>String(value??'').replace(/[&<>"']/g,ch=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]));
 const icon=name=>`<i data-lucide="${name}" aria-hidden="true"></i>`;
 const active=()=>['connecting','checking','recovering','connected','disconnecting'].includes(state.connection.status);
@@ -37,22 +43,53 @@ function flag(value){
 const button=(action,text,glyph,classes='',attrs='')=>`<button type="button" class="${classes}" data-action="${action}" ${attrs}>${glyph?icon(glyph):''}<span>${text}</span></button>`;
 function navigation(side=false){return `<nav class="${side?'side-nav':'bottom-nav'}" aria-label="Разделы">${[['home','Подключение','shield'],['account','Аккаунт','user-round'],['settings','Настройки','sliders-horizontal'],['help','Помощь','circle-help']].map(([key,label,glyph])=>button('nav',label,glyph,'nav-item',`data-value="${key}" ${view===key?'aria-current="page"':''} title="${label}"`)).join('')}</nav>`;}
 function wordmark(){return `<div class="wordmark" aria-label="Zphone"><img class="brand-mark" src="./icon.png" width="30" height="30" alt=""><span>Zphone</span></div>`;}
-function choice(kind,title){const value=state.settings[kind];return `<button type="button" class="choice" data-action="picker" data-value="${kind}" ${busy()?'disabled':''}><span class="choice-icon">${kind==='location'?flag(value):icon(value==='auto'?'sparkles':'route')}</span><span class="choice-copy"><small>${title}</small><strong>${escape(kind==='location'?locationLabel(value):names[value])}</strong></span>${value!=='auto'?`<span class="manual">${icon('hand')}Вручную</span>`:''}${icon('chevron-right')}</button>`;}
+function isItaly(profile){
+  try{return profileCountry(profile)==='IT';}catch{return false;}
+}
+function routeWarning(){
+  const route=state.connection.route;
+  const profile=active()&&route?.location?(route.country?route:locationProfile(route.location)):locationProfile(state.settings.location);
+  if(!isItaly(profile))return '';
+  return `<div class="location-warning" role="status">${icon('triangle-alert')}<span><strong>Италия: один IP на вход и выход.</strong> Оставьте в VPN только нужные приложения.</span></div>`;
+}
+function choice(kind,title){
+  const value=state.settings[kind],location=kind==='location';
+  return `<button type="button" class="choice" data-action="picker" data-value="${kind}" ${busy()?'disabled':''}>
+    <span class="choice-icon">${location?flag(value):icon('route')}</span>
+    <span class="choice-copy"><small>${title}</small><strong>${escape(location?locationLabel(value):names[value])}</strong></span>
+    ${icon('chevron-down')}</button>`;
+}
 function home(){
   const c=state.connection,connected=c.status==='connected';
-  const labels={off:['Не подключено','Готово к подключению'],connecting:['Подключаемся','Устанавливаем соединение'],checking:['Проверяем интернет','Ожидаем ответ через туннель'],recovering:['Пробуем другой доступ','Проверяем доступность'],connected:[state.settings.mode==='isolated'&&platform==='windows'?'Прокси подключён':'Подключено',state.settings.mode==='isolated'&&platform==='windows'?'Системное подключение не изменено':'VPN активен'],error:['Нет ответа','Соединение не установлено']};
+  const labels={off:['Не подключено','Готово к подключению'],connecting:['Подключаемся','Устанавливаем соединение'],checking:['Проверяем интернет','Ожидаем ответ через туннель'],connected:[state.settings.mode==='isolated'&&platform==='windows'?'Прокси подключён':'Подключено',state.settings.mode==='isolated'&&platform==='windows'?'Системное подключение не изменено':'VPN активен'],error:['Нет ответа','Соединение не установлено']};
   labels.disconnecting=['Отключаемся','Завершаем соединение'];
   if(c.status==='recovering')labels.recovering=['Восстанавливаем соединение',c.retryAttempt?'Попытка '+c.retryAttempt+' из 5':'Проверяем доступность'];
   const [title,sub]=labels[c.status]||labels.off;
-  return `<div class="home">${updateBanner()}<div class="network">${icon(platform==='android'?'signal':'monitor')}<span>${platform==='android'?'Android':platform==='windows'?'Windows':'Браузер'} · ${platform==='android'||state.settings.mode==='vpn'?'VPN':'Локальный прокси'}</span></div>
-  <section class="connection-state" aria-live="polite"><h1>${title}</h1><p class="${connected?'good':c.status==='error'?'danger':''}">${sub}</p></section>
-  <div class="power-space"><button type="button" class="power" data-action="power" data-state="${c.status}" aria-label="${active()?'Отключить':'Подключить'}" ${pending||state.updates?.state==='installing'?'disabled':''}>${icon(busy()?'loader-circle':c.status==='error'?'rotate-cw':'power')}</button></div>
-  <div class="route-label">${c.route?`${escape(locationLabel(c.route.location,c.route.country?c.route:undefined))} · ${escape(c.route.protocol)}${connected&&Number.isFinite(c.latency)?' · '+c.latency+' мс':''}`:'Подключить'}</div>
+  const local=platform!=='android'&&state.settings.mode==='isolated';
+  const route=active()&&c.route;
+  const mode=local?'Локальный прокси':'VPN';
+  const measured=connected&&Number.isFinite(c.latency);
+  const caption=route?escape(locationLabel(route.location,route.country?route:undefined))+' · '+escape(names[route.protocol]||route.protocol):sub;
+  return `<div class="home" data-state="${escape(c.status)}">
+  ${updateBanner()}
+  <section class="connection-panel">
+    ${wordmark()}
+    <div class="network">${icon(local?'monitor':'shield')}<span>${mode}</span></div>
+    <div class="connection-state" aria-live="polite"><h1>${title}</h1>
+      <p>${caption}</p>
+    </div>
+    <div class="power-space"><button type="button" class="power" data-action="power" data-state="${escape(c.status)}" aria-label="${active()?'Отключить':'Подключить'}" ${pending||state.updates?.state==='installing'?'disabled':''}>${icon(busy()?'loader-circle':c.status==='error'?'rotate-cw':'power')}</button></div>
+    <div class="route-label">${busy()&&route?escape(sub):active()?'Отключить':c.status==='error'?'Повторить':'Подключить'}</div>
+  </section>
+  <div class="home-controls">
+  <div class="route-summary"><h2>Подключение</h2><span class="latency">${measured?icon('activity')+' '+c.latency+' мс':icon('globe')+' Локаций: '+availableLocations(state.profiles).length}</span></div>
   <div class="choices">${choice('location','Локация')}${choice('protocol','Протокол')}</div>
+  ${routeWarning()}
   ${!state.profiles.length?`<div class="access-empty"><p>${state.account?.state==='authorized'?'Аккаунт подтверждён. Осталось получить подключения.':'Подключения появятся после одобрения аккаунта.'}</p>${button('nav','Перейти в аккаунт','user-round','primary full','data-value="account"')}</div>`:''}
   ${c.error?`<div class="inline-error" role="alert">${escape(c.error)}</div>`:''}
   ${connected&&platform==='windows'&&state.settings.mode==='isolated'?button('testPage','Открыть страницу через прокси','external-link','text-button full'):''}
   ${button('details','Подробности соединения','activity','details full')}
+  </div>
   </div>`;
 }
 const toggle=(key,label,value)=>`<label class="switch-row"><span>${label}</span><input type="checkbox" role="switch" data-setting="${key}" ${value?'checked':''}><span class="switch-track" aria-hidden="true"><span class="switch-thumb"></span></span></label>`;
@@ -89,8 +126,11 @@ function startupSettings(){return `<section class="startup-settings"><div class=
 function settings(){return `<div class="view"><h2>Настройки</h2><div class="section-caption">Внешний вид</div><div class="segment" role="group" aria-label="Тема">${[['system','monitor','Авто'],['light','sun','Светлая'],['dark','moon','Тёмная']].map(([value,glyph,label])=>button('theme',label,glyph,'',`data-value="${value}" aria-pressed="${state.settings.theme===value}"`)).join('')}</div>
   ${toggle('snowfall','Падающий снег',state.settings.snowfall!==false)}
   ${platform==='windows'?startupSettings():''}
+  ${platform==='android'&&state.profiles.some(p=>p.protocol==='BEEEPS')?`<section><div class="section-caption">BEEEPS</div>
+    ${toggle('beeepsActiveRelay','Активный резерв',state.settings.beeepsActiveRelay===true)}
+    <p class="update-status">При работе по Wi-Fi резерв использует мобильный трафик и расходует заряд.</p></section>`:''}
   ${platform==='windows'?`<div class="section-caption">Режим подключения</div><div class="mode-options">${[['isolated','Локальный прокси','Без смены системных маршрутов'],['vpn','VPN','Весь трафик компьютера']].map(([value,label,sub])=>`<label class="mode-option"><input type="radio" name="mode" data-setting="mode" value="${value}" ${state.settings.mode===value?'checked':''} ${active()?'disabled':''}><span>${label}<small>${sub}</small></span></label>`).join('')}</div>`:''}
-  <div class="section-caption">Маршрутизация</div>${button('split','Раздельное туннелирование','route','choice',active()?'disabled':'')}<p class="update-status">${splitNames[state.settings.split?.mode||'all']}${platform==='windows'&&state.settings.mode!=='vpn'?' · Действует в VPN-режиме':''}</p>
+  <div class="section-caption">Маршрутизация</div>${button('split','Раздельное туннелирование','route','choice',active()?'disabled':'')}<p class="update-status">${splitSummary(state.settings.split)}</p>
   <div class="setting-state"><span>Защищённый DNS</span><span class="good">${icon('lock-keyhole')}DoH</span></div>${platform==='android'?`<button type="button" class="choice" data-action="notificationSettings"><span class="choice-copy"><strong>Уведомления VPN</strong><small>${state.notificationsEnabled?'Разрешены':'Выключены'}</small></span>${icon('external-link')}</button>`:''}${updates()}${platform==='android'?`<div class="setting-state app-version"><span>Версия приложения</span><span>${escape(displayVersion(state.version)||'-')}</span></div>`:''}</div>`;}
 function details(){const c=state.connection;return `<dl class="session">${[['Локация',c.route?locationLabel(c.route.location,c.route.country?c.route:undefined):locationLabel(state.settings.location)],['Протокол',c.route?.protocol||names[state.settings.protocol]],['Выбор протокола',state.settings.protocol==='auto'?'Автоматический':'Ручной'],['Режим',platform==='android'?'VPN':state.settings.mode==='vpn'?'VPN':'Локальный прокси'],['Задержка',c.status==='connected'&&Number.isFinite(c.latency)?c.latency+' мс':'Не измерена'],['Локальный порт',c.port?String(c.port):'Не запущен'],['Доступы',state.profiles.length]].map(([key,value])=>`<div><dt>${key}</dt><dd>${escape(value)}</dd></div>`).join('')}</dl>`;}
 function help(){const diagnostic=diagnosticFlow.result;return `<div class="view help-view"><h2>Помощь</h2><h3>Проверка подключения</h3><div class="help-actions">${button('diagnose','Проверить соединение','activity','primary full',diagnostic?.running?'disabled':'')}</div>${diagnostic?`<p class="diagnostic ${diagnostic.ok?'good':'danger'}" role="status">${diagnostic.running?'Проверяем…':diagnostic.ok?'Ответ получен · '+diagnostic.latency+' мс':escape(diagnostic.message)}</p>`:''}${logging()}<div class="section-caption">Обратная связь</div><button type="button" class="choice" data-action="openSupport"><span class="choice-icon">${icon('message-circle')}</span><span class="choice-copy"><strong>Написать в поддержку</strong><small>Telegram</small></span>${icon('external-link')}</button></div>`;}
@@ -101,20 +141,63 @@ function appRows(){
   choices.sort((a,b)=>Number(selected.has(b.id))-Number(selected.has(a.id))||a.name.localeCompare(b.name));
   return choices.map(app=>`<label class="app-row"><input type="checkbox" data-app="${escape(app.id)}" ${selected.has(app.id)?'checked':''}><span><strong>${escape(app.name)}</strong><small>${escape(app.id)}</small></span></label>`).join('')||`<p class="update-status">${appsBusy?'Загрузка приложений…':'Приложения не найдены'}</p>`;
 }
-function splitView(){return `<div class="view split-view"><div class="view-heading">${button('splitBack','','chevron-down','icon-button','aria-label="Назад к настройкам" title="Назад"')}<h2>Приложения</h2></div>
+function routeEditor(){
+  const domain=splitTab==='domains',values=splitDraft[splitTab]||[];
+  const label=domain?'Домен':'IP-адрес или подсеть';
+  return `<div class="route-editor">
+    <div class="section-caption">${domain?'Домены без VPN':'IP-адреса и сети без VPN'} · ${values.length}</div>
+    <div class="app-toolbar"><input id="route-input" spellcheck="false" autocomplete="off" aria-label="${label}" placeholder="${domain?'git.example.com':'10.20.0.0/16'}" value="${escape(routeInput[splitTab])}">
+    ${button('addRoute','','plus','icon-button primary','title="Добавить" aria-label="Добавить"')}</div>
+    ${domain?`<label class="domain-option"><input type="checkbox" data-setting="subdomains" ${subdomains?'checked':''}>Включая поддомены</label>`:''}
+    <div class="app-results">${values.map((rule,i)=>{
+      const suffix=rule.startsWith('*.');
+      return `<div class="bypass-item">${icon(domain?'globe':'network')}<span>${escape(suffix?rule.slice(2):rule)}${suffix?'<small>С поддоменами</small>':''}</span>
+      ${button('removeRoute','','trash-2','icon-button',`data-value="${i}" aria-label="Удалить ${escape(rule)}" title="Удалить"`)}</div>`;
+    }).join('')||'<p class="update-status">Нет исключений</p>'}</div>
+  </div>`;
+}
+function addRoute(key){
+  const value=(routeInput[key]||'').trim();
+  try{
+    const item=key==='domains'?normalizeDomain(subdomains&&!value.startsWith('*.')?'*.'+value:value):normalizeNetwork(value);
+    const list=splitDraft[key]||[];
+    if(list.includes(item))throw Error('Это исключение уже есть в списке.');
+    splitDraft=validateSplit({...splitDraft,[key]:[...list,item]});
+    routeInput[key]='';message='';return true;
+  }catch(e){splitTab=key;message=e.message;return false;}
+}
+function splitSummary(split){
+  const result=[splitNames[split?.mode||'all']];
+  if(platform==='windows'){
+    const count=(split?.domains?.length||0)+(split?.networks?.length||0);
+    if(count)result.push('Адресов без VPN: '+count);
+    if(split?.compatibility)result.push('Рабочий VPN');
+    if(state.settings.mode!=='vpn')result.push('Действует в VPN-режиме');
+  }
+  return result.join(' · ');
+}
+function splitView(){
+  const win=platform==='windows';
+  return `<div class="view split-view"><div class="view-heading">${button('splitBack','','chevron-down','icon-button','aria-label="Назад к настройкам" title="Назад"')}<h2>${win?'Маршрутизация':'Приложения'}</h2></div>
+  ${win?`<div class="route-tabs" role="group" aria-label="Правила маршрутизации">${Object.entries(routeTabs).map(([k,label])=>button('routeTab',label,'','',`data-value="${k}" aria-pressed="${k===splitTab}"`)).join('')}</div>`:''}
+  ${splitTab==='apps'?`
   <div class="mode-options">${Object.entries(splitNames).map(([value,label])=>`<label class="mode-option"><input type="radio" name="split-mode" data-setting="splitMode" value="${value}" ${splitDraft.mode===value?'checked':''}><span>${label}</span></label>`).join('')}</div>
   ${splitDraft.mode!=='all'?`<p class="split-status">${splitDraft.mode==='include'?'Остальные приложения работают без VPN':'Остальные приложения используют VPN'}</p><div class="app-toolbar"><input type="search" id="app-search" aria-label="Поиск приложений" placeholder="Поиск приложений" value="${escape(appQuery)}">${button('refreshApps','','refresh-cw','icon-button',`aria-label="Обновить список" title="Обновить список" ${appsBusy?'disabled':''}`)}${platform==='windows'?button('pickApp','','folder-open','icon-button','aria-label="Выбрать файл .exe" title="Выбрать файл .exe"'):''}</div><div class="split-count">Выбрано: ${splitDraft.apps.length}</div><div class="app-results">${appRows()}</div>`:''}
+  `:routeEditor()}
+  ${win?toggle('compatibility','Совместимость с рабочим VPN',splitDraft.compatibility):''}
   ${button('saveSplit','Сохранить','check','primary full split-save',appsBusy?'disabled':'')}</div>`;}
 async function loadApps(){appsBusy=true;render();try{const result=await request('listApps');apps=result.apps;}catch(error){message=error.message;}finally{appsBusy=false;render();}}
 function modal(){if(!overlay)return '';let title,content;
   if(['location','protocol'].includes(overlay)){
     title=overlay==='location'?'Локация':'Протокол';
-    const values=overlay==='location'?['auto',...availableLocations(state.profiles).map(p=>p.location)]:['auto',...PROTOCOLS];
-    const missing=overlay==='protocol'&&PROTOCOLS.some(protocol=>!state.profiles.some(p=>p.protocol===protocol));
+    const protocols=PROTOCOLS.filter(protocol=>protocol!=='BEEEPS'||state.profiles.some(p=>p.protocol===protocol&&(state.settings.location==='auto'||p.location===state.settings.location)));
+    const values=overlay==='location'?['auto',...availableLocations(state.profiles).map(p=>p.location)]:['auto',...protocols];
+    const missing=overlay==='protocol'&&protocols.some(protocol=>!state.profiles.some(p=>p.protocol===protocol));
     content=`<div class="option-list" role="group" aria-label="${title}">${values.map(value=>{
       const unavailable=overlay==='protocol'&&value!=='auto'&&!state.profiles.some(p=>p.protocol===value);
-      const subtitle=unavailable?'Доступ не импортирован':value==='auto'?'Проверка доступных подключений':overlay==='protocol'?'Ручной выбор':'Доступная локация';
-      return `<button type="button" class="option" data-action="select" data-kind="${overlay}" data-value="${escape(value)}" aria-pressed="${state.settings[overlay]===value}" ${unavailable?'disabled':''}>${overlay==='location'?flag(value):icon(value==='auto'?'sparkles':'shield-check')}<span><strong>${escape(overlay==='location'?locationLabel(value):names[value])}</strong><small>${subtitle}</small></span>${state.settings[overlay]===value?icon('check'):''}</button>`;
+      const italy=overlay==='location'&&isItaly(locationProfile(value));
+      const subtitle=unavailable?'Доступ не импортирован':value==='auto'?'Проверка доступных подключений':overlay==='protocol'?'Ручной выбор':italy?'Один IP для входа и выхода':'Доступная локация';
+      return `<button type="button" class="option" data-action="select" data-kind="${overlay}" data-value="${escape(value)}" aria-pressed="${state.settings[overlay]===value}" ${unavailable?'disabled':''}>${overlay==='location'?flag(value):icon(value==='auto'?'sparkles':'shield-check')}<span><strong>${escape(overlay==='location'?locationLabel(value):names[value])}</strong><small${italy?' class="warning-copy"':''}>${italy?icon('triangle-alert'):''}${subtitle}</small></span>${state.settings[overlay]===value?icon('check'):''}</button>`;
     }).join('')}</div>${missing?button('nav','Управление доступами','user-round','text-button full','data-value="account"'):''}`;
   }
   else if(overlay==='issue'){
@@ -136,6 +219,7 @@ function render(){
   const focusAttributes=focused&&root.contains(focused)?['data-action','data-setting','data-value','data-kind','name','value','id'].filter(key=>focused.hasAttribute(key)).map(key=>`[${key}="${CSS.escape(focused.getAttribute(key))}"]`).join(''):'';
   const focusSelector=focusAttributes?(focused.closest('.bottom-nav')?'.bottom-nav ':focused.closest('.side-nav')?'.side-nav ':'')+focusAttributes:'';
   root.dataset.platform=platform;
+  root.dataset.view=view;
   root.dataset.layout=platform==='android'||platform==='preview'&&mobileMedia.matches?'mobile':'desktop';
   const theme=nextMotion.theme;
   document.documentElement.dataset.theme=theme;document.documentElement.style.colorScheme=theme;
@@ -143,13 +227,16 @@ function render(){
   const region=(name,html)=>{const element=root.querySelector(`[data-region="${name}"]`);if(regions.get(element)!==html){element.innerHTML=html;regions.set(element,html);}};
   root.querySelector('.shell').inert=Boolean(overlay);
   region('side-nav',navigation(true));region('bottom-nav',navigation());
-  region('side-foot',`<span>${state.profiles.length?'Доступы: '+state.profiles.length:'Нет доступа'}</span>`);
+  region('side-foot',`<span>${icon('key-round')}${state.profiles.length?'Подключений: '+state.profiles.length:'Нет доступа'}</span><span title="${escape(state.build||'')}">Zphone ${escape(displayVersion(state.version))}</span>`);
   region('content',view==='home'?home():view==='account'?accountView():view==='settings'?settings():view==='split'?splitView():help());
   region('footer',`<span>Zphone</span><span title="${escape(state.build||'')}">${escape(displayVersion(state.version))}</span>`);
   region('modal',modal());
   region('notice',message?`<div class="notice" role="alert"><span>${escape(message)}</span><button class="icon-button" type="button" data-action="dismiss" aria-label="Закрыть сообщение">${icon('x')}</button></div>`:'');
   createIcons({icons,root,attrs:{'stroke-width':1.7,width:20,height:20}});
-  for(const input of root.querySelectorAll('.startup-settings input'))input.disabled=startupBusy||input.dataset.setting==='startWithWindows'&&!state.startup?.available;
+  for(const input of root.querySelectorAll('.startup-settings input')){
+    input.disabled=startupBusy||input.dataset.setting==='startWithWindows'&&!state.startup?.available;
+    if(!startupBusy)input.checked=input.dataset.setting==='startWithWindows'?Boolean(state.startup?.enabled):state.settings.startInTray===true;
+  }
   if(focusSelector&&!focused.isConnected)root.querySelector(focusSelector)?.focus({preventScroll:true});
   motion.after(nextMotion,captured);
 }
@@ -166,14 +253,30 @@ root.addEventListener('click',async event=>{
   if(action==='details'){overlay='details';render();root.querySelector('[data-action="closeModal"]')?.focus();return;}
   if(action==='picker'){nextPicker=value;overlay=active()?'switch':value;render();root.querySelector('[data-action="closeModal"]')?.focus();return;}
   if(action==='confirmSwitch'){overlay=null;waitingPicker=true;await call('disconnect');if(!active()){waitingPicker=false;overlay=nextPicker;}render();return;}
-  if(action==='select'){overlay=null;await call('settings',{[control.dataset.kind]:value});return;}
+  if(action==='select'){
+    overlay=null;
+    const patch={[control.dataset.kind]:value};
+    if(control.dataset.kind==='location'&&state.settings.protocol==='BEEEPS'&&value!=='auto'&&
+       !state.profiles.some(p=>p.location===value&&p.protocol==='BEEEPS'))patch.protocol='auto';
+    await call('settings',patch);return;
+  }
   if(action==='theme'){await call('settings',{theme:value});return;}
-  if(action==='split'){splitDraft=structuredClone(state.settings.split||{mode:'all',apps:[]});appQuery='';view='split';await loadApps();return;}
+  if(action==='split'){
+    splitDraft=structuredClone(state.settings.split||{mode:'all',apps:[]});
+    appQuery='';splitTab='apps';routeInput={};subdomains=false;message='';view='split';await loadApps();return;
+  }
+  if(action==='routeTab'){splitTab=value;message='';render();return;}
+  if(action==='addRoute'){addRoute(splitTab);render();root.querySelector('#route-input')?.focus();return;}
+  if(action==='removeRoute'){splitDraft[splitTab].splice(Number(value),1);message='';render();return;}
   if(action==='splitBack'){view='settings';render();return;}
   if(action==='refreshApps'){await loadApps();return;}
   if(action==='pickApp'){try{const result=await request('pickApp');if(result.app){apps.push(result.app);if(!splitDraft.apps.some(app=>app.id.toLowerCase()===result.app.id.toLowerCase()))splitDraft.apps.push(result.app);}}catch(error){message=error.message;}render();return;}
   if(action==='saveSplit'){
-    if(splitDraft.mode==='include'&&!splitDraft.apps.length){message='Выберите хотя бы одно приложение для VPN.';render();return;}
+    for(const key of ['domains','networks']){
+      if(routeInput[key]?.trim()&&!addRoute(key)){render();root.querySelector('#route-input')?.focus();return;}
+    }
+    message='';
+    if(splitDraft.mode==='include'&&!splitDraft.apps.length){splitTab='apps';message='Выберите хотя бы одно приложение для VPN.';render();return;}
     if(await call('settings',{split:splitDraft})){view='settings';render();}return;
   }
   if(action==='power'){
@@ -202,12 +305,14 @@ root.addEventListener('click',async event=>{
 });
 root.addEventListener('change',async event=>{
   const target=event.target;
-  if(['snowfall','autoCheckUpdates','autoDownloadUpdates','updateWifiOnly'].includes(target.dataset.setting)){target.disabled=true;await call('settings',{[target.dataset.setting]:target.checked});return;}
+  if(['snowfall','beeepsActiveRelay','autoCheckUpdates','autoDownloadUpdates','updateWifiOnly'].includes(target.dataset.setting)){target.disabled=true;await call('settings',{[target.dataset.setting]:target.checked});return;}
   if(['startWithWindows','startInTray'].includes(target.dataset.setting)){
     const key=target.dataset.setting,value=target.checked;startupBusy=true;render();
-    try{await call('settings',{[key]:value});}finally{startupBusy=false;render();}return;
+    try{if(!await call('settings',{[key]:value}))await call('snapshot');}finally{startupBusy=false;render();}return;
   }
   if(target.dataset.setting==='mode')call('settings',{mode:target.value});
+  if(target.dataset.setting==='compatibility')splitDraft.compatibility=target.checked;
+  if(target.dataset.setting==='subdomains')subdomains=target.checked;
   if(target.dataset.setting==='splitMode'){splitDraft.mode=target.value;render();}
   if(target.dataset.app){
     const id=target.dataset.app,app=[...apps,...splitDraft.apps].find(item=>item.id===id);
@@ -215,7 +320,15 @@ root.addEventListener('change',async event=>{
     root.querySelector('.split-count').textContent='Выбрано: '+splitDraft.apps.length;
   }
 });
-root.addEventListener('input',event=>{if(event.target.id==='app-search'){appQuery=event.target.value;root.querySelector('.app-results').innerHTML=appRows();}});
+root.addEventListener('input',event=>{
+  if(event.target.id==='route-input')routeInput[splitTab]=event.target.value;
+  if(event.target.id==='app-search'){appQuery=event.target.value;root.querySelector('.app-results').innerHTML=appRows();}
+});
+root.addEventListener('keydown',event=>{
+  if(event.key==='Enter'&&event.target.id==='route-input'&&!event.isComposing){
+    event.preventDefault();root.querySelector('[data-action="addRoute"]').click();
+  }
+});
 document.addEventListener('keydown',event=>{
   if(event.key==='Escape'&&overlay){overlay=null;render();}
   if(event.key==='Tab'&&overlay){const items=[...root.querySelectorAll('.sheet button:not(:disabled)')],first=items[0],last=items.at(-1);if(event.shiftKey&&document.activeElement===first){event.preventDefault();last.focus();}else if(!event.shiftKey&&document.activeElement===last){event.preventDefault();first.focus();}}

@@ -46,7 +46,7 @@ export class Account {
     }else if(['rejected','expired','consumed'].includes(value.state)){this.pending=null;this.state={state:value.state==='consumed'?'expired':value.state};}
     return this.snapshot();
   }
-  async profiles(){if(!this.token)throw Error('Сначала войдите через бота.');return this.call('/v1/session/profiles',{},this.token);}
+  async profiles(){if(!this.token)throw Error('Сначала войдите через бота.');return this.call('/v1/session/profiles',{beeeps:true},this.token);}
   clearReport(){clearTimeout(this.reportExpiry);this.pendingReport=null;}
   async report(logger,metadata,{confirmed=false,now}={}){
     if(confirmed!==true)throw Error('Подтвердите отправку отчёта.');

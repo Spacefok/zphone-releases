@@ -19,6 +19,20 @@ public class SettingsStoreTest {
         Memory m=upgraded();JSONObject before=SettingsStore.load(m);JSONObject after=SettingsStore.load(m);
         same(before,after);assertEquals("exclude",new JSONObject(after.getString("split")).getString("mode"));assertFalse(after.getBoolean("updateWifiOnly"));
     }
+    @Test public void activeRelayIsOptInAndSurvivesRestore() throws Exception {
+        Memory m=upgraded();
+        assertFalse(SettingsStore.load(m).optBoolean("beeepsActiveRelay",false));
+        SettingsStore.save(m,new JSONObject().put("beeepsActiveRelay",true));
+        m.primary="{}";
+        assertTrue(SettingsStore.load(m).getBoolean("beeepsActiveRelay"));
+        assertThrows(Exception.class,()->SettingsStore.save(m,new JSONObject().put("beeepsActiveRelay","false")));
+        SettingsStore.save(m,new JSONObject().put("beeepsActiveRelay",false));
+        assertFalse(SettingsStore.load(m).getBoolean("beeepsActiveRelay"));
+        JSONObject split=new JSONObject(SettingsStore.load(m).getString("split"));
+        assertEquals("exclude",split.getString("mode"));
+        assertEquals(1,split.getJSONArray("apps").length());
+        same(new JSONObject(SPLIT).getJSONArray("apps").getJSONObject(0),split.getJSONArray("apps").getJSONObject(0));
+    }
     @Test public void partialWritesAndBackupKeepExclusions() throws Exception {
         Memory m=upgraded();SettingsStore.save(m,new JSONObject().put("theme","light"));JSONObject result=SettingsStore.load(m);
         assertEquals("light",result.getString("theme"));assertEquals("FIN",result.getString("location"));assertEquals("exclude",new JSONObject(result.getString("split")).getString("mode"));

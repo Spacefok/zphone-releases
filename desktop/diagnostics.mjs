@@ -18,7 +18,8 @@ export class Diagnostics {
   protect(value){if(typeof value==='string'&&value.length){this.secrets.add(value);this.secrets.add(encodeURIComponent(value));}}
   protectProfiles(profiles){
     for(const p of profiles){
-      for(const key of ['password','username','server','sni','fingerprint','clientRandomPrefix','privateKey','publicKey','presharedKey','obfsPassword','ip'])this.protect(p[key]);
+      for(const key of ['password','username','server','sni','fingerprint','clientRandomPrefix','privateKey','publicKey','presharedKey','obfsPassword','ip','ca','cert'])this.protect(p[key]);
+      if(p.protocol==='BEEEPS')for(const pem of [p.privateKey,p.cert,p.ca])for(const line of (pem||'').split(/\r?\n/))if(line.length>=12)this.protect(line);
       this.protect(p.awg?.['header-protection-key']);
       for(const value of [p.privateKey,p.presharedKey,p.awg?.['header-protection-key']])if(value)this.protect(Buffer.from(value,'base64').toString('hex'));
       if(p.username&&p.password)this.protect(Buffer.from(p.username+':'+p.password).toString('base64'));

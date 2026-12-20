@@ -51,8 +51,8 @@ test('split DNS advertises IPv6 only when the selected tunnel supports it',()=>{
       for(const mode of ['all','exclude','include']){
         const p={...profile,protocol,ipv6,ip:'10.0.0.2',mtu:1280};
         const split={mode,apps:mode==='all'?[]:[app]};
-        const config=coreConfig(p,{...options,naivePort:19002,split});
-        const supported=ipv6===true&&protocol!=='AmneziaWG';
+        const config=coreConfig(p,{...options,naivePort:19002,beeeps:{port:19003,password:'only-a-test-local-secret'},split});
+        const supported=ipv6===true&&!['AmneziaWG','BEEEPS'].includes(protocol);
         assert.equal(config.dns.ipv6,supported,`${protocol} / ${mode} / ipv6=${ipv6}`);
         assert.equal(config.ipv6,true,'Unsupported IPv6 must remain captured');
         assert.equal(config.rules.some(rule=>rule.includes('IP-CIDR6')),!supported);

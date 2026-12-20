@@ -1,7 +1,7 @@
 # Zphone Native Runtime Source
 
 This archive contains the corresponding modified mihomo source used by both
-Windows x64 and Android arm64 release 0.6.7. No access profiles or
+Windows x64 and Android arm64 release 1.0.0. No access profiles or
 private application settings are included.
 
 Upstream: https://github.com/MetaCubeX/mihomo
@@ -27,6 +27,9 @@ Android NDK 27.2.12479018 aarch64-linux-android29-clang compiler. Use the same
 build flags and name the executable libmihomo.so. The accompanying build script
 documents the toolchain setup; the public client repository contains SDK setup,
 packaging and application sources.
+
+The application source archive contains native/beeeps and native/winservice.
+Build them with scripts/build-beeeps.ps1 and scripts/package-installer.mjs.
 
 Other native components are unmodified upstream binaries:
 - NaiveProxy v154.0.8037.49-4 (BSD-3-Clause):

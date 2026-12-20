@@ -3,30 +3,37 @@ import fs from 'node:fs/promises';
 import net from 'node:net';
 import crypto from 'node:crypto';
 import path from 'node:path';
-import {coreConfig,candidates,naiveConfig} from '../shared/profiles.mjs';
+import {coreConfig,candidates,naiveConfig,beeepsConfig} from '../shared/profiles.mjs';
 import {profileCountry} from '../shared/countries.mjs';
 import {checkHealth} from './health-check.mjs';
+import {startServiceClient} from './service-client.mjs';
 
 export async function freePort() {
   return new Promise((resolve,reject)=>{const s=net.createServer();s.on('error',reject);s.listen(0,'127.0.0.1',()=>{const port=s.address().port;s.close(()=>resolve(port));});});
 }
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 export class Engine {
-  constructor({binary,directory,onState=()=>{},logger=null,beforeReconnect=async()=>{},retryDelays=[2000,5000,10000,20000,30000],monitorMs=30000}) {this.binary=binary;this.directory=directory;this.onState=onState;this.logger=logger;this.beforeReconnect=beforeReconnect;this.retryDelays=retryDelays;this.monitorMs=monitorMs;this.generation=0;this.child=null;this.state={status:'off'};this.active=null;this.queue=Promise.resolve();this.intent=null;this.retrying=false;}
+  constructor({binary,directory,serviceBinary=null,onState=()=>{},logger=null,beforeReconnect=async()=>{},retryDelays=[2000,5000,10000,20000,30000],monitorMs=30000}) {this.binary=binary;this.directory=directory;this.serviceBinary=serviceBinary;this.onState=onState;this.logger=logger;this.beforeReconnect=beforeReconnect;this.retryDelays=retryDelays;this.monitorMs=monitorMs;this.generation=0;this.child=null;this.state={status:'off'};this.active=null;this.queue=Promise.resolve();this.intent=null;this.retrying=false;}
   log(event,data){this.logger?.write(event,data);}
   update(patch){this.state={...this.state,...patch};this.log('connection.state',this.state);this.onState(this.state);}
   async cleanup(){
     clearInterval(this.monitor);this.monitor=null;const child=this.child;
     if(child?.pid&&child.exitCode===null&&child.signalCode===null){
       this.log('core.stop_requested',{pid:child.pid});
-      const ended=new Promise(r=>child.once('exit',r));child.kill();await Promise.race([ended,sleep(2500)]);
+      const ended=new Promise(r=>child.once('exit',r));
+      if(this.active?.service){
+        this.active.service.stop();
+        await Promise.race([ended,sleep(2500)]);
+      }
+      if(child.exitCode===null&&child.signalCode===null)child.kill();
+      await Promise.race([ended,sleep(2500)]);
       if(child.exitCode===null&&child.signalCode===null)throw Error('Не удалось остановить процесс подключения.');
     }
     if(this.child===child)this.child=null;
     const helper=this.helper;
     if(helper?.pid&&helper.exitCode===null&&helper.signalCode===null){
       const ended=new Promise(r=>helper.once('exit',r));helper.kill();await Promise.race([ended,sleep(2500)]);
-      if(helper.exitCode===null&&helper.signalCode===null)throw Error('Не удалось остановить NaiveProxy.');
+      if(helper.exitCode===null&&helper.signalCode===null)throw Error('Не удалось остановить вспомогательный процесс VPN.');
     }
     this.helper=null;
     if(this.helperConfig){await fs.rm(this.helperConfig,{force:true});this.helperConfig=null;}
@@ -50,7 +57,7 @@ export class Engine {
         const p=order[index];
         this.update({status:index?'recovering':'connecting',error:null,route:{location:p.location,protocol:p.protocol,country:profileCountry(p)},mode,port:null,latency:null});
         try{
-          await this.launch(p,mode,generation,selection.split);
+          await this.launch(p,mode,generation,selection.split,selection.workRoutes);
           if(generation!==this.generation){await this.cleanup();return;}
           this.update({status:'checking'});
           const latency=await this.check();
@@ -96,7 +103,8 @@ export class Engine {
         await this.waitRetry(this.retryDelays[attempt]);if(generation!==this.generation)return;
         for(const profile of choices){
           if(generation!==this.generation)return;
-          try{await this.beforeReconnect(intent.mode);}catch(error){
+          let workRoutes;
+          try{workRoutes=await this.beforeReconnect(intent.mode);}catch(error){
             if(generation!==this.generation)return;
             this.log('recovery.preflight_failed',{attempt:attempt+1,error});
             if(error.code==='ADMIN_REQUIRED')throw error;
@@ -108,7 +116,7 @@ export class Engine {
           preflightError=null;
           this.update({route:{location:profile.location,protocol:profile.protocol,country:profileCountry(profile)}});
           try{
-            await this.launch(profile,intent.mode,generation,intent.selection.split);
+          await this.launch(profile,intent.mode,generation,intent.selection.split,workRoutes);
             if(generation!==this.generation){await this.cleanup();return;}
             const latency=await this.check();
             if(generation!==this.generation){await this.cleanup();return;}
@@ -125,18 +133,23 @@ export class Engine {
     }).finally(()=>{if(generation===this.generation)this.retrying=false;});
     return this.queue;
   }
-  async launch(profile,mode,generation,split){
+  async launch(profile,mode,generation,split,workRoutes){
     this.logger?.protectProfiles([profile]);
     const port=await freePort(),apiPort=await freePort(),secret=crypto.randomBytes(24).toString('hex');
     await fs.mkdir(this.directory,{recursive:true});
-    this.configPath=path.join(this.directory,'session.json');
     this.logger?.protect(secret);
     const naivePort=profile.protocol==='NaiveProxy'?await this.launchNaive(profile,generation):undefined;
-    const config=coreConfig(profile,{port,apiPort,secret,mode,naivePort,split});if(this.logger)config['log-level']='debug';
-    await fs.writeFile(this.configPath,JSON.stringify(config),{mode:0o600});
-    this.active={port,apiPort,secret};
-    const child=spawn(this.binary,['-d',this.directory,'-f',this.configPath],{windowsHide:true,stdio:this.logger?['ignore','pipe','pipe']:'ignore'});this.child=child;
-    this.logger?.attach(child.stdout,'stdout');this.logger?.attach(child.stderr,'stderr');this.log('core.spawn',{pid:child.pid,mode});
+    const beeeps=profile.protocol==='BEEEPS'?await this.launchBeeeps(profile,generation):undefined;
+    const config=coreConfig(profile,{port,apiPort,secret,mode,naivePort,beeeps,split,workRoutes});if(this.logger)config['log-level']='debug';
+    const service=mode==='vpn'&&this.serviceBinary?startServiceClient(this.serviceBinary,config):null;
+    if(!service){
+      this.configPath=path.join(this.directory,'session.json');
+      await fs.writeFile(this.configPath,JSON.stringify(config),{mode:0o600});
+    }
+    this.active={port,apiPort,secret,service};
+    const child=service?.child??spawn(this.binary,['-d',this.directory,'-f',this.configPath],{windowsHide:true,stdio:this.logger?['ignore','pipe','pipe']:'ignore'});this.child=child;
+    if(!service){this.logger?.attach(child.stdout,'stdout');this.logger?.attach(child.stderr,'stderr');}
+    this.log('core.spawn',{pid:child.pid,mode});
     let spawnError=false;child.on('error',error=>{spawnError=true;this.log('core.spawn_error',{error});});
     child.on('exit',(code,signal)=>{
       this.log('core.exit',{pid:child.pid,code,signal});
@@ -148,6 +161,36 @@ export class Engine {
       try{await this.api('/proxies/Zphone-Test',1500);return;}catch{await sleep(100);}
     }
     throw Error('Core start timeout');
+  }
+  async launchBeeeps(profile,generation){
+    const password=crypto.randomBytes(24).toString('hex');
+    this.logger?.protect(password);
+    const input=JSON.stringify(beeepsConfig(profile,password))+'\n';
+    const helper=spawn(path.join(path.dirname(this.binary),'beeeps.exe'),['-'],{windowsHide:true,stdio:['pipe','pipe','ignore']});
+    this.helper=helper;
+    // The helper selects its loopback port atomically. Keep stdin open to own its lifetime.
+    const port=await new Promise((resolve,reject)=>{
+      let output='';
+      const timer=setTimeout(()=>failed(),6000);
+      function failed(){clearTimeout(timer);reject(Error('BEEEPS unavailable'));}
+      helper.on('error',failed);
+      helper.stdin.on('error',failed);
+      helper.once('exit',()=>{
+        failed();
+        if(this.helper===helper&&this.state.status==='connected')void this.recover('core.exit',generation);
+      });
+      helper.stdout.on('data',data=>{
+        output+=data.toString('ascii');
+        if(output.length>32)return failed();
+        if(!output.includes('\n'))return;
+        const n=Number(/^127\.0\.0\.1:(\d{1,5})\r?\n$/.exec(output)?.[1]);
+        if(!Number.isInteger(n)||n<1||n>65535)return failed();
+        clearTimeout(timer);resolve(n);
+      });
+      helper.stdin.write(input);
+    });
+    if(generation!==this.generation||helper.exitCode!==null||helper.signalCode!==null)throw Error('BEEEPS cancelled');
+    return {port,password};
   }
   async launchNaive(profile,generation){
     const port=await freePort();
@@ -169,6 +212,7 @@ export class Engine {
   }
   async api(route,timeout=12000,active=this.active){
     if(!active)throw Error('No connection');
+    if(active.service)return active.service.request(route,timeout);
     const {apiPort,secret}=active;
     const response=await fetch(`http://127.0.0.1:${apiPort}${route}`,{headers:{Authorization:`Bearer ${secret}`},signal:AbortSignal.timeout(timeout)});
     if(!response.ok){const detail=(await response.text()).slice(0,2048);this.log('core.api_error',{route:route.split('?')[0],status:response.status,detail});throw Error('Network check failed');}return response.json();

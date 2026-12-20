@@ -5,13 +5,16 @@ import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.app.PendingIntent;
 import android.content.Intent;
+import android.content.SharedPreferences;
 import android.net.VpnService;
 import android.net.ConnectivityManager;
 import android.net.Network;
 import android.net.NetworkCapabilities;
+import android.net.NetworkRequest;
 import android.os.ParcelFileDescriptor;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.PowerManager;
 import android.os.SystemClock;
 import android.system.Os;
 import org.json.JSONArray;
@@ -38,10 +41,13 @@ public class TunnelService extends VpnService {
     private static volatile JSONObject connection=object("status","off");
     private final ExecutorService worker=Executors.newSingleThreadExecutor();
     private final AtomicInteger generation=new AtomicInteger();
-    private volatile ChildProcess core,naive;
+    private volatile ChildProcess core,naive,beeeps;
+    private ConnectivityManager.NetworkCallback beeepsNetwork;
+    private ConnectivityManager.NetworkCallback beeepsAlternatives;
+    private ConnectivityManager.NetworkCallback retainedCellular;
+    private SharedPreferences.OnSharedPreferenceChangeListener relayPreference;
     private ArrayList<JSONObject> choices;
     private String lastProfile;
-    private final int[] retryDelays={2000,5000,10000,20000,30000};
     private Diagnostics logger;
     private File naiveFile;
     private ParcelFileDescriptor tunnel;
@@ -113,6 +119,26 @@ public class TunnelService extends VpnService {
     }
     private void refreshNotification(){if(foregroundActive)((NotificationManager)getSystemService(NOTIFICATION_SERVICE)).notify(1,notification());}
     private void endNotification(){notificationHandler.post(()->{foregroundActive=false;notificationHandler.removeCallbacks(notificationTick);stopForeground(STOP_FOREGROUND_REMOVE);});}
+    private void recover(int token){
+        if(token!=generation.get())return;
+        PowerManager.WakeLock lock=null;
+        try{
+            // Only protect the first part of a recovery, never a healthy or idle tunnel.
+            PowerManager power=getSystemService(PowerManager.class);
+            if(power!=null){
+                lock=power.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK,"Zphone:reconnect");
+                lock.setReferenceCounted(false);
+                lock.acquire(30_000L);
+            }
+        }catch(SecurityException denied){
+            logger.write("recovery.power_unavailable",object("errorType","SecurityException"));
+        }
+        try{
+            if(token==generation.get())connect(token,true);
+        }finally{
+            if(lock!=null&&lock.isHeld())lock.release();
+        }
+    }
     private void connect(int token,boolean restoring){
         try{
             cleanup();if(token!=generation.get())return;
@@ -124,10 +150,12 @@ public class TunnelService extends VpnService {
             choices.sort(Comparator.comparingInt(p->Protocols.ALL.indexOf(p.optString("protocol"))));
             }else choices.sort(Comparator.comparingInt(p->p.optString("id").equals(lastProfile)?0:1));
             if(choices.isEmpty())throw new Exception("Нет доступа для выбранного протокола и локации.");
-            for(int attempt=0;attempt<(restoring?retryDelays.length:1);attempt++){
+            boolean fastRetry=restoring&&"BEEEPS".equals(choices.get(0).optString("protocol"));
+            for(int attempt=0;attempt<(restoring?5:1);attempt++){
             if(restoring){
-                update("recovering",null,null,null);logger.write("recovery.wait",new JSONObject().put("attempt",attempt+1).put("delayMs",retryDelays[attempt]));
-                for(int waited=0;waited<retryDelays[attempt];waited+=100){if(token!=generation.get())return;Thread.sleep(100);}
+                int delay=RecoveryDelay.retryMs(fastRetry,attempt);
+                update("recovering",null,null,null);logger.write("recovery.wait",new JSONObject().put("attempt",attempt+1).put("delayMs",delay));
+                if(!RecoveryDelay.await(delay,()->token==generation.get(),SystemClock::elapsedRealtime,Thread::sleep))return;
             }
             for(int i=0;i<choices.size();i++){
                 if(token!=generation.get())return;
@@ -165,7 +193,12 @@ public class TunnelService extends VpnService {
     private void startCore(JSONObject p,int token) throws Exception {
         port=freePort();apiPort=freePort();secret=UUID.randomUUID().toString();
         int naivePort=p.getString("protocol").equals("NaiveProxy")?startNaive(p,token):0;
-        JSONObject proxy=Protocols.proxy(p,naivePort);
+        String localPassword=null;
+        if(p.getString("protocol").equals("BEEEPS")){
+            localPassword=UUID.randomUUID().toString();
+            naivePort=startBeeeps(p,token,localPassword);
+        }
+        JSONObject proxy=Protocols.proxy(p,naivePort,localPassword);
         JSONObject dns=new JSONObject().put("enable",true).put("ipv6",Protocols.supportsIpv6(p)).put("respect-rules",true).put("enhanced-mode","redir-host").put("nameserver",new JSONArray().put("https://1.1.1.1/dns-query").put("https://1.0.0.1/dns-query")).put("proxy-server-nameserver",new JSONArray().put("https://1.1.1.1/dns-query"));
         JSONArray rules=new JSONArray().put("DST-PORT,53,Zphone-DNS");
         // Only plain DNS reaches the local resolver; Android must not upgrade it to public DoT.
@@ -182,6 +215,130 @@ public class TunnelService extends VpnService {
         core=ChildProcess.start(binary,coreLog,"-d",dir.getAbsolutePath(),"-f",configFile.getAbsolutePath());
         for(int i=0;i<60;i++){if(token!=generation.get())throw new Exception("Cancelled");if(!core.isAlive())throw new Exception("Core exited");try{api("/proxies/Zphone-Test",1200);return;}catch(Exception ignored){Thread.sleep(100);}}
         throw new Exception("Core timeout");
+    }
+    private int startBeeeps(JSONObject p,int token,String password) throws Exception {
+        int listen=freePort();
+        File binary=new File(getApplicationInfo().nativeLibraryDir,"libbeeeps.so");
+        boolean qa="org.zphone.preview.beeepsqa".equals(getPackageName());
+        ChildProcess child=ChildProcess.start(binary,qa?new File(getCacheDir(),"beeeps-qa.log"):new File("/dev/null"),"-");
+        beeeps=child;
+        JSONObject config=Protocols.beeeps(p,listen,password);
+        if(qa)config.put("voiceQA",true);
+        child.sendLine(config.toString());
+        for(int i=0;i<60;i++){
+            if(token!=generation.get()||!child.isAlive())throw new Exception("BEEEPS stopped");
+            try(java.net.Socket s=new java.net.Socket()){s.connect(new java.net.InetSocketAddress("127.0.0.1",listen),300);}
+            catch(java.io.IOException pending){Thread.sleep(100);continue;}
+            ConnectivityManager manager=getSystemService(ConnectivityManager.class);
+            // Android can report the same VPN Network while changing its physical transport.
+            class RelayCallback extends ConnectivityManager.NetworkCallback {
+                private long previous;
+                private long standby;
+                private int transport=-1;
+                private long physical(Network network,NetworkCapabilities caps,int type){
+                    if(!caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN))return network.getNetworkHandle();
+                    return otherNetwork(type);
+                }
+                private long otherNetwork(int type){
+                    long result=0;
+                    for(Network n:manager.getAllNetworks()){
+                        NetworkCapabilities c=manager.getNetworkCapabilities(n);
+                        if(c==null||!c.hasTransport(type)||c.hasTransport(NetworkCapabilities.TRANSPORT_VPN)
+                            ||!c.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+                            ||!c.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED))continue;
+                        if(result!=0)return 0; // Ambiguous: use the OS default.
+                        result=n.getNetworkHandle();
+                    }
+                    return result;
+                }
+                synchronized void alternate(){alternate(false);}
+                synchronized void alternate(boolean recheckCellular){
+                    if(token!=generation.get()||child!=beeeps||previous==0)return;
+                    int type=transport==NetworkCapabilities.TRANSPORT_WIFI?NetworkCapabilities.TRANSPORT_CELLULAR:
+                        transport==NetworkCapabilities.TRANSPORT_CELLULAR?NetworkCapabilities.TRANSPORT_WIFI:-1;
+                    long next=type<0?0:otherNetwork(type);
+                    if(next==previous)next=0;
+                    // A previously expired passive path may now be usable on the same handle.
+                    if(next==standby&&!(recheckCellular&&type==NetworkCapabilities.TRANSPORT_CELLULAR&&next!=0))return;
+                    try{
+                        child.sendLine("standby "+Long.toUnsignedString(next));
+                        standby=next;
+                    }catch(java.io.IOException ignored){/* Child exit is checked by monitor. */}
+                }
+                @Override public synchronized void onCapabilitiesChanged(Network network,NetworkCapabilities caps){
+                    int next=caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)?NetworkCapabilities.TRANSPORT_WIFI:
+                        caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR)?NetworkCapabilities.TRANSPORT_CELLULAR:
+                        caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)?NetworkCapabilities.TRANSPORT_ETHERNET:-1;
+                    if(next<0||token!=generation.get()||child!=beeeps)return;
+                    long handle=physical(network,caps,next);
+                    if(transport==next&&previous==handle)return;
+                    boolean changed=transport>=0;
+                    transport=next;previous=handle;
+                    try{
+                        child.sendLine("migrate "+Long.toUnsignedString(handle));
+                        if(changed)logger.write("beeeps.network_changed",object("networkType",next==NetworkCapabilities.TRANSPORT_WIFI?"wifi":next==NetworkCapabilities.TRANSPORT_CELLULAR?"mobile":"ethernet"));
+                    }
+                    catch(java.io.IOException ignored){/* The health monitor handles child exit. */}
+                    alternate();
+                }
+            }
+            RelayCallback callback=new RelayCallback();
+            manager.registerDefaultNetworkCallback(callback);
+            beeepsNetwork=callback;
+            ConnectivityManager.NetworkCallback alternatives=new ConnectivityManager.NetworkCallback(){
+                @Override public void onCapabilitiesChanged(Network n,NetworkCapabilities caps){callback.alternate();}
+                @Override public void onLost(Network n){callback.alternate();}
+            };
+            NetworkRequest request=new NetworkRequest.Builder()
+                .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+                .addCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN).build();
+            manager.registerNetworkCallback(request,alternatives);
+            beeepsAlternatives=alternatives;
+            SharedPreferences prefs=getSharedPreferences("settings",MODE_PRIVATE);
+            Runnable applyReserve=()->{
+                if(token==generation.get()&&child==beeeps)
+                    setReserve(manager,prefs.getBoolean(SettingsStore.ACTIVE_RELAY,false),()->callback.alternate(true));
+            };
+            relayPreference=(store,key)->{
+                if(SettingsStore.ACTIVE_RELAY.equals(key)&&token==generation.get())worker.execute(applyReserve);
+            };
+            prefs.registerOnSharedPreferenceChangeListener(relayPreference);
+            applyReserve.run();
+            return listen;
+        }
+        throw new Exception("BEEEPS timeout");
+    }
+    // Serialized with BEEEPS startup and teardown. This request never changes
+    // the default route or the user's mobile data setting.
+    private void setReserve(ConnectivityManager manager,boolean enabled,Runnable ready){
+        if(!enabled){
+            if(retainedCellular!=null){
+                try{manager.unregisterNetworkCallback(retainedCellular);}catch(IllegalArgumentException ignored){}
+                retainedCellular=null;
+            }
+            return;
+        }
+        if(retainedCellular!=null)return;
+        NetworkRequest cellular=new NetworkRequest.Builder()
+            .addTransportType(NetworkCapabilities.TRANSPORT_CELLULAR)
+            .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+            .addCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN).build();
+        ConnectivityManager.NetworkCallback hold=new ConnectivityManager.NetworkCallback(){
+            private Network validated;
+            @Override public void onCapabilitiesChanged(Network n,NetworkCapabilities caps){
+                if(!caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+                    ||!caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_FOREGROUND)){validated=null;return;}
+                if(!n.equals(validated)){validated=n;ready.run();}
+            }
+            @Override public void onLost(Network n){if(n.equals(validated))validated=null;}
+        };
+        try{
+            manager.requestNetwork(cellular,hold);
+            retainedCellular=hold;
+        }catch(RuntimeException unavailable){
+            // Permission or network request quota unavailable: stay passive.
+            logger.write("beeeps.reserve_unavailable",new JSONObject());
+        }
     }
     private int startNaive(JSONObject p,int token) throws Exception {
         int listen=freePort();File dir=new File(getFilesDir(),"session");if(!dir.exists()&&!dir.mkdirs())throw new Exception("Private directory unavailable");
@@ -220,15 +377,18 @@ public class TunnelService extends VpnService {
         while((n=stream.read(buffer))!=-1){if(output.size()+n>limit)throw new Exception("Файл слишком большой.");output.write(buffer,0,n);}return output.toByteArray();
     }
     private int health() throws Exception {
+        return health(8000);
+    }
+    private int health(int timeout) throws Exception {
         final int token=generation.get(),apiPort=this.apiPort;final String secret=this.secret;final ChildProcess captured=core;final JSONObject route=connection.optJSONObject("route");
-        return HealthCheck.check(url->api("/proxies/Zphone-Test/delay?timeout=8000&expected=200-299&url="+URLEncoder.encode(url,"UTF-8"),10000,apiPort,secret).getInt("delay"),
+        return HealthCheck.check(url->api("/proxies/Zphone-Test/delay?timeout="+timeout+"&expected=200-299&url="+URLEncoder.encode(url,"UTF-8"),timeout+2000,apiPort,secret).getInt("delay"),
             ()->generation.get()==token&&core==captured&&captured!=null,result->{
                 try{JSONObject data=new JSONObject().put("stage","health").put("attempt",result.target).put("transport","proxy").put("phase","request").put("ok",result.error==null).put("durationMs",result.durationMs);
                     if(route!=null)data.put("location",route.optString("location")).put("protocol",route.optString("protocol"));
                     if(result.error==null)data.put("latency",result.latency);else data.put("errorCode",NetworkFailure.code(result.error));
                     logger.write("health.check",data);
                 }catch(Exception ignored){}
-            });
+            },timeout+3000L);
     }
     private void logNetwork(){
         try{ConnectivityManager manager=(ConnectivityManager)getSystemService(CONNECTIVITY_SERVICE);NetworkCapabilities caps=manager.getNetworkCapabilities(manager.getActiveNetwork());
@@ -246,15 +406,26 @@ public class TunnelService extends VpnService {
         synchronized(traffic){traffic.beginTunnel(SystemClock.elapsedRealtime());tunnelStarted=true;}
     }
     private void monitor(int token,JSONObject p){new Thread(()->{
-        int failures=0,ticks=0;long nextProbe=0;
+        boolean fast="BEEEPS".equals(p.optString("protocol"));
+        int failures=0;long nextProbe=0,nextCheck=SystemClock.elapsedRealtime()+RecoveryDelay.monitorMs(fast,0);
         while(token==generation.get()){
             if(SystemClock.elapsedRealtime()>=nextProbe){ServiceProbe.schedule(this,logger);nextProbe=SystemClock.elapsedRealtime()+60000;}
-            try{Thread.sleep(5000);if(token!=generation.get())return;if(core==null||!core.isAlive()||(naive!=null&&!naive.isAlive())||!TProxyService.TProxyIsRunning())throw new Exception("Core stopped");if(++ticks%6!=0)continue;int latency=health();failures=0;if(token==generation.get())update("connected",p,latency,null);}
+            try{
+                Thread.sleep(fast&&failures>0?RecoveryDelay.monitorMs(true,failures):5000);
+                if(token!=generation.get())return;
+                if(core==null||!core.isAlive()||(naive!=null&&!naive.isAlive())||(beeeps!=null&&!beeeps.isAlive())||!TProxyService.TProxyIsRunning())throw new Exception("Core stopped");
+                if(SystemClock.elapsedRealtime()<nextCheck)continue;
+                int latency=health(fast?4000:8000);
+                nextCheck=SystemClock.elapsedRealtime()+RecoveryDelay.monitorMs(fast,0);
+                failures=0;
+                if(token==generation.get())update("connected",p,latency,null);
+            }
             catch(Exception e){
                 if(token!=generation.get())return;
                 logger.write("health.failed",object("errorType",e.getClass().getSimpleName()));
+                nextCheck=SystemClock.elapsedRealtime()+RecoveryDelay.monitorMs(fast,failures+1);
                 if(++failures>=2&&generation.compareAndSet(token,token+1)){
-                    update("recovering",p,null,null);logger.write("recovery.request",object("reason","health"));worker.execute(()->connect(token+1,true));return;
+                    update("recovering",p,null,null);logger.write("recovery.request",object("reason","health"));worker.execute(()->recover(token+1));return;
                 }
             }
         }
@@ -266,6 +437,22 @@ public class TunnelService extends VpnService {
         if(stopTunnel){try{TProxyService.TProxyStopService();}catch(Throwable ignored){}}
         if(tunnel!=null){try{tunnel.close();}catch(Exception ignored){}tunnel=null;}
         Exception failure=null;
+        if(relayPreference!=null){
+            getSharedPreferences("settings",MODE_PRIVATE).unregisterOnSharedPreferenceChangeListener(relayPreference);
+            relayPreference=null;
+        }
+        setReserve(getSystemService(ConnectivityManager.class),false,null);
+        if(beeepsAlternatives!=null){
+            try{getSystemService(ConnectivityManager.class).unregisterNetworkCallback(beeepsAlternatives);}
+            catch(IllegalArgumentException ignored){}
+            beeepsAlternatives=null;
+        }
+        if(beeepsNetwork!=null){
+            try{getSystemService(ConnectivityManager.class).unregisterNetworkCallback(beeepsNetwork);}
+            catch(IllegalArgumentException ignored){}
+            beeepsNetwork=null;
+        }
+        if(beeeps!=null){try{beeeps.stop();beeeps=null;}catch(Exception e){failure=e;}}
         if(core!=null){try{core.stop();core=null;}catch(Exception e){failure=e;}}
         if(naive!=null){try{naive.stop();naive=null;}catch(Exception e){failure=e;}}
         if(failure!=null)throw new IllegalStateException("Не удалось остановить сетевое ядро.",failure);

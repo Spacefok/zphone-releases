@@ -6,13 +6,13 @@ android {
         applicationId 'org.zphone.preview'
         minSdk 29
         targetSdk 34
-        versionCode 25
-        versionName '0.6.15'
+        versionCode 28
+        versionName '1.0.0'
         ndk { abiFilters 'arm64-v8a' }
     }
     compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
     testOptions { unitTests.all { jvmArgs '-Dfile.encoding=UTF-8' } }
-    packaging { jniLibs { useLegacyPackaging = true; keepDebugSymbols += ['**/libmihomo.so','**/libnaive.so'] } }
+    packaging { jniLibs { useLegacyPackaging = true; keepDebugSymbols += ['**/libmihomo.so','**/libnaive.so','**/libbeeeps.so'] } }
     signingConfigs {
         preview {
             if (System.getenv('ZPHONE_ANDROID_KEYSTORE')) {
@@ -23,10 +23,20 @@ android {
             }
         }
     }
-    buildTypes { release { minifyEnabled false; signingConfig signingConfigs.preview } }
+    buildTypes {
+        beeepsQa { initWith debug; applicationIdSuffix '.beeepsqa' }
+        dualQa { initWith debug; applicationIdSuffix '.dualqa'; debuggable false }
+        release { minifyEnabled false; signingConfig signingConfigs.preview }
+    }
 }
 dependencies {
     implementation files('libs/hev-socks5-tunnel.aar')
     testImplementation 'junit:junit:4.13.2'
     testImplementation 'org.json:json:20240303'
+}
+tasks.named('preBuild').configure {
+    doFirst {
+        if(!file('src/main/jniLibs/arm64-v8a/libbeeeps.so').isFile())
+            throw new GradleException('Run scripts/build-beeeps.ps1 -Platform android before packaging Zphone.')
+    }
 }
